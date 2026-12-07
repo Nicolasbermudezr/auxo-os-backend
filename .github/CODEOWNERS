@@ -1,0 +1,6 @@
+# Cambios en seguridad, precios e infraestructura requieren revisión adicional.
+# Reemplazar los equipos por los usuarios o equipos reales de GitHub de AUXO.
+/src/auxo/access/      @auxo-co/security-reviewers
+/src/auxo/identity/    @auxo-co/security-reviewers
+/infra/                @auxo-co/security-reviewers
+/.github/              @auxo-co/security-reviewers

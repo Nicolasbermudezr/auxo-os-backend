@@ -1,0 +1,167 @@
+[project]
+name = "auxo-api"
+version = "0.1.0"
+requires-python = ">=3.13"
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "auxo.config.settings_test"
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.format]
+# Las migraciones las genera Django: no se formatean (igual que mypy, que tampoco las revisa).
+exclude = ["src/auxo/*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "DJ", "RUF", "SIM", "PT"]
+ignore = ["RUF012"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"src/auxo/*/migrations/*" = ["E501"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+mypy_path = "src"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+exclude = ["migrations/"]
+disallow_subclassing_any = false
+disallow_untyped_decorators = false
+warn_return_any = false
+
+[[tool.mypy.overrides]]
+module = ["drf_spectacular.*", "unfold.*", "whitenoise.*"]
+ignore_missing_imports = true
+
+[tool.django-stubs]
+django_settings_module = "auxo.config.settings_test"
+
+[tool.importlinter]
+root_package = "auxo"
+
+[[tool.importlinter.contracts]]
+name = "El núcleo no depende de módulos de negocio"
+type = "forbidden"
+source_modules = ["auxo.core"]
+forbidden_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing"]
+
+[[tool.importlinter.contracts]]
+name = "Auditoría y eventos son módulos base (no dependen de negocio)"
+type = "forbidden"
+source_modules = ["auxo.audit", "auxo.events"]
+forbidden_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing"]
+
+[[tool.importlinter.contracts]]
+name = "Organización no depende de identidad ni acceso"
+type = "forbidden"
+source_modules = ["auxo.organization.models"]
+forbidden_modules = ["auxo.identity", "auxo.access", "auxo.delivery"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de entrega no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.delivery.models"]
+forbidden_modules = ["auxo.access", "auxo.delivery.services", "auxo.delivery.views"]
+
+[[tool.importlinter.contracts]]
+name = "Nadie depende del admin (es una capa de presentación más, como las vistas)"
+type = "forbidden"
+source_modules = ["auxo.core", "auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing"]
+forbidden_modules = ["auxo.backoffice"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo depende de Facturación (tarifas, márgenes y tokens de QuickBooks no se filtran)"
+type = "forbidden"
+source_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team"]
+forbidden_modules = ["auxo.billing"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo depende del chat; el chat no depende de Equipo ni de Facturación"
+type = "forbidden"
+source_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing", "auxo.core", "auxo.audit", "auxo.events", "auxo.backoffice"]
+forbidden_modules = ["auxo.chat"]
+
+[[tool.importlinter.contracts]]
+name = "El chat no conoce costos, tarifas ni tokens"
+type = "forbidden"
+source_modules = ["auxo.chat"]
+forbidden_modules = ["auxo.team", "auxo.billing"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo depende de Documentación (tokens de Google y contenido de páginas no se filtran)"
+type = "forbidden"
+source_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing", "auxo.chat", "auxo.core", "auxo.audit", "auxo.events", "auxo.backoffice"]
+forbidden_modules = ["auxo.docs"]
+
+[[tool.importlinter.contracts]]
+name = "Documentación no conoce costos, tarifas, honorarios ni el chat"
+type = "forbidden"
+source_modules = ["auxo.docs"]
+forbidden_modules = ["auxo.team", "auxo.billing", "auxo.fees", "auxo.chat"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de documentación no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.docs.models"]
+forbidden_modules = ["auxo.access", "auxo.docs.services", "auxo.docs.views"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de facturación no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.billing.models"]
+forbidden_modules = ["auxo.access", "auxo.billing.services", "auxo.billing.views"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo depende de Equipo (los costos no se filtran a otras respuestas)"
+type = "forbidden"
+source_modules = ["auxo.identity", "auxo.access", "auxo.organization", "auxo.delivery", "auxo.timeoff", "auxo.fees"]
+forbidden_modules = ["auxo.team"]
+
+[[tool.importlinter.contracts]]
+name = "Permisos fuera del trabajo no depende del módulo de entrega"
+type = "forbidden"
+source_modules = ["auxo.timeoff"]
+forbidden_modules = ["auxo.delivery", "auxo.fees"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de permisos no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.timeoff.models"]
+forbidden_modules = ["auxo.access", "auxo.timeoff.services", "auxo.timeoff.views"]
+
+[[tool.importlinter.contracts]]
+name = "Honorarios no depende del módulo de entrega; sus modelos no dependen de acceso"
+type = "forbidden"
+source_modules = ["auxo.fees"]
+forbidden_modules = ["auxo.delivery"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de honorarios no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.fees.models"]
+forbidden_modules = ["auxo.access", "auxo.fees.services", "auxo.fees.views"]
+
+[[tool.importlinter.contracts]]
+name = "Peticiones no conoce costos, tarifas, honorarios, chat ni documentación"
+type = "forbidden"
+source_modules = ["auxo.intake"]
+forbidden_modules = ["auxo.team", "auxo.billing", "auxo.fees", "auxo.chat", "auxo.docs", "auxo.backoffice"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo base depende de Peticiones"
+type = "forbidden"
+source_modules = ["auxo.core", "auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing", "auxo.chat", "auxo.docs"]
+forbidden_modules = ["auxo.intake"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de peticiones no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.intake.models"]
+forbidden_modules = ["auxo.access", "auxo.intake.services", "auxo.intake.views"]

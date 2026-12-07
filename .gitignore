@@ -1,0 +1,34 @@
+# Secretos y entornos locales — nunca versionar
+.env
+.env.*
+!.env.example
+!.env.quickbooks.example
+!.env.google.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# SO / editores
+.DS_Store
+.idea/
+.vscode/
+.import_linter_cache/
+
+# Evidencias subidas en desarrollo local (archivos privados)
+var/

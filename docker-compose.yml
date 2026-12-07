@@ -1,0 +1,59 @@
+# Entorno de desarrollo local. No usar en AWS.
+# Preparación: ./scripts/dev-setup.sh (genera .env con secretos aleatorios locales).
+# El frontend es otro repositorio (auxo-os-frontend): clónelo al lado de este, en ../frontend.
+name: auxo-os
+
+services:
+  db:
+    build: ./infra/docker/postgres
+    environment:
+      POSTGRES_PASSWORD: ${LOCAL_DB_SUPERUSER_PASSWORD:?ejecute scripts/dev-setup.sh}
+      AUXO_LOCAL_DEV: "1"
+      LOCAL_DB_OWNER_PASSWORD: ${LOCAL_DB_OWNER_PASSWORD}
+      LOCAL_DB_APP_PASSWORD: ${LOCAL_DB_APP_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"   # Solo accesible desde esta máquina
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d auxo"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build: .
+    env_file:
+      - .env
+      # Credenciales de QuickBooks: SOLO el api las carga (la web nunca las ve). Opcional: sin el archivo,
+      # la integración queda apagada. Plantilla: .env.quickbooks.example
+      - path: .env.quickbooks
+        required: false
+      # Credenciales de Google Drive (Documentación): igual, solo el api. Plantilla: .env.google.example
+      - path: .env.google
+        required: false
+    environment:
+      DB_HOST: db
+      AUXO_ENV: local
+    command: ["sh", "-c", "python manage.py runserver 0.0.0.0:8000"]
+    volumes:
+      - evidence:/data/evidence   # Documentos de evidencia (privados; no se sirven por URL)
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build: ../frontend
+    env_file: .env
+    environment:
+      AUXO_API_URL: http://api:8000
+      AUXO_PUBLIC_ORIGIN: http://localhost:${AUXO_WEB_PORT:-3000}
+    ports:
+      - "127.0.0.1:${AUXO_WEB_PORT:-3000}:3000"   # Cambie AUXO_WEB_PORT si el 3000 está ocupado
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  evidence:

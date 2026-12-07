@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Pendiente antes de producción: fijar cada action por SHA completo (Dependabot mantiene las versiones).
+jobs:
+  api:
+    name: Backend (Django)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: auxo_owner
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: auxo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U auxo_owner" --health-interval 5s --health-retries 20
+    env:
+      DB_HOST: localhost
+      DB_USER: auxo_owner
+      DB_PASSWORD: ci-only
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.in
+      - name: Lint y formato
+        run: ruff check src tests && ruff format --check src tests
+      - name: Tipos (mypy estricto)
+        run: mypy src
+      - name: Fronteras entre módulos
+        run: PYTHONPATH=src lint-imports
+      - name: Migraciones sin cambios pendientes
+        run: python manage.py makemigrations --check --dry-run
+        env:
+          DJANGO_SETTINGS_MODULE: auxo.config.settings_test
+      - name: Pruebas (unitarias, integración y autorización)
+        run: pytest
+      - name: SAST (Bandit)
+        run: bandit -q -r src -x src/auxo/config/settings_test.py
+      - name: Vulnerabilidades en dependencias
+        run: pip-audit -r requirements.txt
+
+  secrets:
+    name: Secretos en el repositorio
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  images:
+    name: Imágenes Docker + escaneo
+    runs-on: ubuntu-24.04
+    needs: [api]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t auxo-api:ci .
+      - run: docker build -t auxo-postgres:ci infra/docker/postgres
+      - name: Trivy (vulnerabilidades críticas y altas)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: image
+          image-ref: auxo-api:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"

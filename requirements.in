@@ -1,0 +1,11 @@
+# Dependencias directas de producción. El archivo bloqueado es requirements.txt.
+Django>=5.2,<5.3            # LTS hasta abril de 2028
+djangorestframework>=3.18.2,<3.19  # 3.16 tiene CVE conocidas (ver pip-audit)
+drf-spectacular>=0.30,<0.31
+psycopg[binary]>=3.2,<3.3
+PyJWT[crypto]>=2.10,<3
+djangorestframework-simplejwt==5.5.1  # Tokens de usuario (ADR-016)
+requests>=2.32,<3
+gunicorn>=23,<24
+django-unfold==0.110.0      # Tema del admin (0.110.1 tiene menos de 2 semanas)
+whitenoise>=6.12,<7         # Archivos estáticos del admin
