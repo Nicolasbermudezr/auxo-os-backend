@@ -9,3 +9,4 @@ requests>=2.32,<3
 gunicorn>=23,<24
 django-unfold==0.110.0      # Tema del admin (0.110.1 tiene menos de 2 semanas)
 whitenoise>=6.12,<7         # Archivos estáticos del admin
+django-constance==4.5.0     # Variables editables en vivo (margen por defecto de los roles); backend de base de datos

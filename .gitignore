@@ -4,6 +4,7 @@
 !.env.example
 !.env.quickbooks.example
 !.env.google.example
+!.env.brex.example
 *.pem
 *.key
 

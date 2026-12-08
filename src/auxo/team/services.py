@@ -23,7 +23,7 @@ from uuid import UUID
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Count, Sum
 from django.utils import timezone
 from rest_framework import status
 
@@ -35,10 +35,18 @@ from auxo.core import holidays_co
 from auxo.core import private_files as files
 from auxo.core.concurrency import check_version
 from auxo.core.errors import ConflictError, Forbidden, NotFound, ProblemError
-from auxo.delivery.models import Project
+from auxo.delivery.models import Project, Task
 from auxo.events import services as events
 from auxo.identity.models import User
-from auxo.team.models import ALLOCATION_ROLES, MAX_MONTHLY_HOURS, Allocation, CostRate, EmployeeProfile
+from auxo.team.models import (
+    ALLOCATION_ROLES,
+    MAX_MONTHLY_HOURS,
+    Allocation,
+    CostRate,
+    EmployeeProfile,
+    MemberFinance,
+    TeamRole,
+)
 from auxo.timeoff.models import Status as TimeOffStatus
 from auxo.timeoff.models import TimeOffEntry, TimeOffMakeup
 
@@ -285,15 +293,60 @@ def _revoke_linked_role(*, actor: User, allocation: Allocation, ip: str | None) 
     events.publish("access.role_revoked", "user", assignment.user_id, {**changes, "revoked_by": str(actor.id)})
 
 
+def role_options(grants: list[policy.Grant]) -> list[dict[str, str]]:
+    """Roles globales activos para asignar a un proyecto (sin márgenes: los ve también el CTO)."""
+    _require(grants)
+    return [
+        {"id": str(r.id), "name": r.name, "project_access": r.project_access}
+        for r in TeamRole.objects.filter(is_active=True).order_by("name")
+    ]
+
+
+def person_roles(user_ids: list[UUID]) -> dict[UUID, list[TeamRole]]:
+    """Roles globales de cada persona: el principal primero y luego los demás por nombre."""
+    out: dict[UUID, list[TeamRole]] = defaultdict(list)
+    finances = (
+        MemberFinance.objects.filter(user_id__in=user_ids).select_related("team_role").prefetch_related("extra_roles")
+    )
+    for f in finances:
+        extras = sorted((r for r in f.extra_roles.all() if r.id != f.team_role_id), key=lambda r: r.name)
+        out[f.user_id] = ([f.team_role] if f.team_role else []) + extras
+    return out
+
+
+def _roles_out(roles: list[TeamRole]) -> list[dict[str, Any]]:
+    return [
+        {"id": str(r.id), "name": r.name, "project_access": r.project_access, "principal": i == 0}
+        for i, r in enumerate(roles)
+    ]
+
+
+def _allocation_team_role(user_id: UUID, team_role_id: UUID | None) -> TeamRole:
+    """Sin rol: el principal de la persona. Con rol: debe ser uno de los suyos (si tiene roles definidos)."""
+    own = person_roles([user_id]).get(user_id, [])
+    if team_role_id is None:
+        if not own:
+            raise TeamRuleViolation("Elige el rol de la persona en el proyecto.")
+        if not own[0].is_active:
+            raise TeamRuleViolation("El rol de la persona está inactivo; elige otro.")
+        return own[0]
+    if own and team_role_id not in {r.id for r in own}:
+        raise TeamRuleViolation("Elige uno de los roles de la persona (se definen en Equipo y márgenes).")
+    team_role = TeamRole.objects.filter(id=team_role_id, is_active=True).first()
+    if team_role is None:
+        raise TeamRuleViolation("Elige un rol activo.")
+    return team_role
+
+
 def create_allocation(
     *,
     actor: User,
     grants: list[policy.Grant],
     user_id: UUID,
     project_id: UUID,
-    role: Role,
     monthly_hours: Decimal,
     start_date: date,
+    team_role_id: UUID | None = None,
     end_date: date | None = None,
     hourly_cost_override: Decimal | None = None,
     override_currency: str = "",
@@ -302,9 +355,13 @@ def create_allocation(
     notes: str = "",
     ip: str | None = None,
 ) -> Allocation:
+    """El rol es el global (Equipo y márgenes); sin indicarlo se usa el de la persona. El permiso que recibe en el
+    proyecto es el `project_access` de ese rol."""
     _require(grants)
     if not can_see_costs(grants) and (hourly_cost_override is not None or bill_rate_override is not None):
         raise Forbidden("El costo y la tarifa propios de la asignación solo los define el CEO.")
+    team_role = _allocation_team_role(user_id, team_role_id)
+    role = Role(team_role.project_access)
     if role not in ALLOCATION_ROLES:
         raise TeamRuleViolation("Ese rol no se puede dar con alcance a un proyecto.")
     _check_hours(monthly_hours)
@@ -341,6 +398,7 @@ def create_allocation(
                     user=target,
                     project=project,
                     role=role,
+                    team_role=team_role,
                     monthly_hours=monthly_hours,
                     start_date=start_date,
                     end_date=end_date,
@@ -364,6 +422,7 @@ def create_allocation(
                 "user_id": str(target.id),
                 "project_id": str(project.id),
                 "role": role.value,
+                "team_role": team_role.name,
                 "monthly_hours": _money(monthly_hours),
                 "start_date": start_date.isoformat(),
                 "end_date": end_date.isoformat() if end_date else None,
@@ -515,7 +574,7 @@ def end_allocation(
 # --- Ficha del empleado (Administración) ---------------------------------------------------------
 
 PHOTO_MAX_BYTES = 2 * 1024 * 1024
-PROFILE_FIELDS = ("position", "area", "phone", "city", "start_date", "contract_type")
+PROFILE_FIELDS = ("position", "area", "phone", "city", "start_date", "end_date", "contract_type")
 
 
 def _profile_out(profile: EmployeeProfile | None) -> dict[str, Any]:
@@ -526,6 +585,7 @@ def _profile_out(profile: EmployeeProfile | None) -> dict[str, Any]:
             "phone": "",
             "city": "",
             "start_date": None,
+            "end_date": None,
             "contract_type": "",
             "has_photo": False,
             "photo_version": "",
@@ -537,6 +597,7 @@ def _profile_out(profile: EmployeeProfile | None) -> dict[str, Any]:
         "phone": profile.phone,
         "city": profile.city,
         "start_date": profile.start_date.isoformat() if profile.start_date else None,
+        "end_date": profile.end_date.isoformat() if profile.end_date else None,
         "contract_type": profile.contract_type,
         "has_photo": bool(profile.photo_key),
         # Cambia con cada foto nueva: el navegador la vuelve a pedir en lugar de usar la anterior en caché.
@@ -565,6 +626,9 @@ def update_profile(
     _require(grants)
     if data.get("start_date") and data["start_date"] > timezone.localdate() + timedelta(days=366):
         raise TeamRuleViolation("La fecha de ingreso no puede ser de más de un año en el futuro.")
+    data = {**data, "end_date": data.get("end_date")}
+    if data["end_date"] and data.get("start_date") and data["end_date"] < data["start_date"]:
+        raise TeamRuleViolation("La fecha de retiro debe ser igual o posterior a la de ingreso.")
     with transaction.atomic():
         target, profile = _locked_profile(user_id)
         check_version(profile.version if profile else 0, expected_version)
@@ -732,6 +796,9 @@ def _allocation_full(allocation: Allocation, rates: list[CostRate], today: date)
         "project_name": project.name,
         "client_name": project.client.name,
         "role": allocation.role,
+        "team_role": {"id": str(allocation.team_role.id), "name": allocation.team_role.name}
+        if allocation.team_role
+        else None,
         "monthly_hours": _money(allocation.monthly_hours),
         "start_date": allocation.start_date.isoformat(),
         "end_date": allocation.end_date.isoformat() if allocation.end_date else None,
@@ -784,7 +851,7 @@ def _totals(allocations: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]
 def _allocations(**filters: Any) -> list[Allocation]:
     return list(
         Allocation.objects.filter(**filters)
-        .select_related("user", "project", "project__client")
+        .select_related("user", "project", "project__client", "team_role")
         .order_by("-status", "-start_date")  # ACTIVE antes que ENDED.
     )
 
@@ -802,29 +869,53 @@ def overview(grants: list[policy.Grant]) -> dict[str, Any]:
     by_user: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
     for allocation in _allocations(user_id__in=ids, status=A.ACTIVE):
         by_user[allocation.user_id].append(_allocation_out(allocation, rates[allocation.user_id], today, costs=costs))
+    roles = person_roles(ids)
+    open_tasks = _open_tasks(ids)
     members = []
+    idle = []
     for user in users:
         current = [a for a in by_user[user.id] if a["current"]]
         hours, cost = _totals(current)
+        profile = profiles.get(user.id)
+        retired = bool(profile and profile.end_date and profile.end_date < today)
+        tasks = open_tasks.get(user.id, 0)
         members.append(
             {
                 "id": str(user.id),
                 "full_name": user.full_name,
                 "email": user.email,
                 "status": user.status,
-                "profile": _profile_out(profiles.get(user.id)),
+                "profile": _profile_out(profile),
+                "team_roles": _roles_out(roles.get(user.id, [])),
                 "rate": _rate_out(_effective(rates[user.id], today)),
                 "allocated_hours": hours,
                 "monthly_cost": cost,
                 "projects": [{"id": a["project"], "code": a["project_code"]} for a in current],
+                "open_tasks": tasks,
+                "retired": retired,
                 **timeoff[user.id],
             }
         )
+        if user.status == User.Status.ACTIVE and not retired and tasks == 0:
+            idle.append({"id": str(user.id), "name": _name(user), "projects": len(current)})
     return {
         "members": members,
+        # Alerta para C-level: personas activas sin tareas abiertas asignadas (asignarlas a un proyecto o retirarlas).
+        "idle_members": idle,
         "month_capacity_hours": _money(month_capacity(today)),
         "can_see_costs": costs,
     }
+
+
+def _open_tasks(user_ids: list[UUID]) -> dict[UUID, int]:
+    """Tareas sin terminar asignadas a cada persona, en cualquier proyecto."""
+    rows = (
+        Task.objects.filter(assignee_id__in=user_ids)
+        .exclude(status=Task.Status.DONE)
+        .values("assignee_id")
+        .annotate(n=Count("id"))
+    )
+    return {r["assignee_id"]: r["n"] for r in rows}
 
 
 def member_detail(grants: list[policy.Grant], user_id: UUID) -> dict[str, Any]:
@@ -839,7 +930,12 @@ def member_detail(grants: list[policy.Grant], user_id: UUID) -> dict[str, Any]:
     )
     allocations = [_allocation_out(a, rates, today, costs=costs) for a in _allocations(user=user)]
     hours, cost = _totals(allocations)
+    roles = person_roles([user.id]).get(user.id, [])
     return {
+        # Rol principal (por defecto al asignarla) y todos sus roles (para elegir con cuál entra a un proyecto).
+        "team_role": {"id": str(roles[0].id), "name": roles[0].name} if roles else None,
+        "team_roles": _roles_out(roles),
+        "open_tasks": _open_tasks([user.id]).get(user.id, 0),
         "profile": _profile_out(EmployeeProfile.objects.filter(user=user).first()),
         **_timeoff_by_user([user.id])[user.id],
         "rate": _rate_out(_effective(rates, today)),

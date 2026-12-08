@@ -39,6 +39,7 @@ from auxo.events.models import OutboxEvent
 from auxo.identity import services as identity_services
 from auxo.identity.models import Session, User
 from auxo.organization.models import Company, Department
+from auxo.vendors.models import BrexSyncRun, BrexWebhookEvent
 
 
 def _rule_error(detail: str) -> ProblemError:
@@ -641,3 +642,26 @@ class OutboxEventAdmin(ReadOnlyAdmin):
     list_filter = ["event_type", "aggregate_type"]
     search_fields = ["event_type", "aggregate_id"]
     ordering = ["-occurred_at"]
+
+
+# --- Brex (gastos de proveedores): solo el CEO, que es quien ve costos. ---------------------------------------
+
+
+@admin.register(BrexWebhookEvent, site=site)
+class BrexWebhookEventAdmin(ReadOnlyAdmin):
+    """Cada evento con firma válida que Brex envió al webhook, con lo que AUXO hizo con él."""
+
+    view_perm = Perm.COST_VIEW
+    list_display = ["created_at", "event_type", "result", "detail", "expense_brex_id", "webhook_id"]
+    list_filter = ["result", "event_type"]
+    search_fields = ["webhook_id", "expense_brex_id", "detail"]
+    date_hierarchy = "created_at"
+    ordering = ["-created_at"]
+
+
+@admin.register(BrexSyncRun, site=site)
+class BrexSyncRunAdmin(ReadOnlyAdmin):
+    view_perm = Perm.COST_VIEW
+    list_display = ["created_at", "started_by", "since", "fetched", "created", "updated", "ok", "detail"]
+    list_filter = ["ok"]
+    ordering = ["-created_at"]

@@ -13,7 +13,7 @@ from django.utils import timezone
 from auxo.access.models import RoleAssignment
 from auxo.access.roles import Role, ScopeType
 from auxo.audit.models import AuditEvent
-from auxo.team.models import Allocation
+from auxo.team.models import Allocation, TeamRole
 from auxo.timeoff.models import TimeOffEntry, TimeOffMakeup
 
 pytestmark = pytest.mark.django_db
@@ -54,7 +54,7 @@ def _allocate(api, user, project: dict[str, Any], **extra: Any):  # type: ignore
     body = {
         "user_id": str(user.id),
         "project_id": project["id"],
-        "role": "DEVELOPER",
+        "team_role_id": str(TeamRole.objects.get(name="Dev Backend").id),
         "monthly_hours": "80",
         "start_date": timezone.localdate().isoformat(),
         **extra,
@@ -303,7 +303,7 @@ def test_team_needs_global_scope(make_user, client_for, project) -> None:  # typ
 
 
 def test_c_level_can_log_own_hours_without_new_role(api, ceo, project) -> None:  # type: ignore[no-untyped-def]
-    response = _allocate(api, ceo, project, role="PROJECT")
+    response = _allocate(api, ceo, project, team_role_id=str(TeamRole.objects.get(name="CEO").id))
     assert response.status_code == 201
     assert response.json()["grants_access"] is False  # El CEO ya ve todo: no se crea un rol.
 

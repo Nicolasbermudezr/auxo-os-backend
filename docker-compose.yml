@@ -31,6 +31,9 @@ services:
       # Credenciales de Google Drive (Documentación): igual, solo el api. Plantilla: .env.google.example
       - path: .env.google
         required: false
+      # Token de Brex (gastos de proveedores): igual, solo el api. Plantilla: .env.brex.example
+      - path: .env.brex
+        required: false
     environment:
       DB_HOST: db
       AUXO_ENV: local

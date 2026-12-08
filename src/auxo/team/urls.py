@@ -14,6 +14,8 @@ urlpatterns = [
     path("team/allocations/<uuid:allocation_id>/end", views.AllocationEndView.as_view()),
     path("team/finance", views.FinanceView.as_view()),
     path("team/roles", views.TeamRolesView.as_view()),
+    path("team/role-options", views.TeamRoleOptionsView.as_view()),
+    path("team/default-margin", views.DefaultMarginView.as_view()),
     path("team/roles/<uuid:role_id>", views.TeamRoleDetailView.as_view()),
     path("team/members/<uuid:user_id>/finance", views.MemberFinanceView.as_view()),
     path("team/client-rates", views.ClientRatesView.as_view()),

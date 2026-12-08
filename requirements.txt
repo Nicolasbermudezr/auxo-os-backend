@@ -5,6 +5,7 @@ cffi==2.1.1
 charset-normalizer==3.5.2
 cryptography==50.0.2
 Django==5.2.19
+django-constance==4.5.0
 django-unfold==0.110.0
 djangorestframework==3.18.3
 djangorestframework-simplejwt==5.5.1

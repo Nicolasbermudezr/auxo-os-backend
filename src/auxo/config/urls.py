@@ -18,6 +18,7 @@ api_v1 = [
     path("", include("auxo.chat.urls")),
     path("", include("auxo.docs.urls")),
     path("", include("auxo.intake.urls")),
+    path("", include("auxo.vendors.urls")),
 ]
 
 # Admin para CEO y CTO (login con Google; ver ADR-013). Las rutas de login van antes de las del admin.

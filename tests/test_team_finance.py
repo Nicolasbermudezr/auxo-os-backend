@@ -12,7 +12,9 @@ from django.utils import timezone
 
 from auxo.access.roles import Role
 from auxo.audit.models import AuditEvent
+from auxo.delivery.models import Project, Task
 from auxo.fees.models import FeeInvoice
+from auxo.team.models import MemberFinance, TeamRole
 
 pytestmark = pytest.mark.django_db
 
@@ -49,14 +51,22 @@ def ctx(make_user, client_for, companies) -> dict[str, Any]:  # type: ignore[no-
     }
 
 
-def _role(api, name: str = "Desarrollador Senior", rate: str = "50", **extra: Any) -> dict[str, Any]:  # type: ignore[no-untyped-def]
-    response = api.post(f"{T}/roles", {"name": name, "bill_rate": rate, "bill_currency": "USD", **extra}, format="json")
+def _role(api, name: str = "Desarrollador Senior", margin: str | None = "60", **extra: Any) -> dict[str, Any]:  # type: ignore[no-untyped-def]
+    body = {"name": name, "target_margin_pct": margin, "project_access": "DEVELOPER", **extra}
+    response = api.post(f"{T}/roles", body, format="json")
     assert response.status_code == 201, response.json()
     return response.json()  # type: ignore[no-any-return]
 
 
-def _finance(api, user, role_id: str | None, version: int = 0, rate: str | None = None, currency: str = ""):  # type: ignore[no-untyped-def]
-    body = {"team_role_id": role_id, "bill_rate_override": rate, "bill_override_currency": currency}
+def _dev_backend() -> str | None:
+    """Rol para asignar al dev: el suyo (None = el principal) si ya tiene; si no, Dev Backend."""
+    if MemberFinance.objects.filter(team_role__isnull=False).exists():
+        return None
+    return str(TeamRole.objects.get(name="Dev Backend").id)
+
+
+def _finance(api, user, role_id: str | None, version: int = 0, margin: str | None = None):  # type: ignore[no-untyped-def]
+    body = {"team_role_id": role_id, "target_margin_pct": margin}
     return api.put(f"{T}/members/{user.id}/finance", body, format="json", HTTP_IF_MATCH=f'"{version}"')
 
 
@@ -70,7 +80,7 @@ def _allocate(ctx: dict[str, Any], **extra: Any) -> dict[str, Any]:
     body = {
         "user_id": str(ctx["dev"].id),
         "project_id": ctx["project"]["id"],
-        "role": "DEVELOPER",
+        "team_role_id": _dev_backend(),
         "monthly_hours": "100",
         "start_date": timezone.localdate().replace(day=1).isoformat(),
         **extra,
@@ -90,7 +100,7 @@ def test_only_ceo_sees_or_changes_team_finance(ctx) -> None:  # type: ignore[no-
     for api in (ctx["dev_api"], ctx["cto"]):
         for path in ("finance", "roles", "fx", "client-rates"):
             assert api.get(f"{T}/{path}").status_code == 403
-        body = {"name": "x", "bill_rate": "1", "bill_currency": "USD"}
+        body = {"name": "x", "target_margin_pct": "40", "project_access": "DEVELOPER"}
         assert api.post(f"{T}/roles", body, format="json").status_code == 403
         assert _finance(api, ctx["dev"], role["id"]).status_code == 403
         assert api.put(f"{T}/fx/2026-12", {"usd_cop": "4000"}, format="json").status_code == 403
@@ -128,9 +138,9 @@ def test_cto_assigns_people_without_seeing_costs(ctx) -> None:  # type: ignore[n
 
 
 def test_client_rate_card_takes_precedence_over_person_and_role(ctx) -> None:  # type: ignore[no-untyped-def]
-    role = _role(ctx["ceo"], rate="50")
+    role = _role(ctx["ceo"])
     _finance(ctx["ceo"], ctx["dev"], role["id"])
-    _finance(ctx["ceo"], ctx["dev"], role["id"], version=1, rate="60", currency="USD")
+    _finance(ctx["ceo"], ctx["dev"], role["id"], version=1, margin="50")
     _cost(ctx, "20", "USD")
     _allocate(ctx)
     client_id = ctx["project"]["client"]
@@ -146,30 +156,32 @@ def test_client_rate_card_takes_precedence_over_person_and_role(ctx) -> None:  #
     assert row["margin_hour_usd"] == "60.00"
     assert AuditEvent.objects.filter(action="team.client_rate.set").exists()
     assert ctx["ceo"].delete(url, HTTP_IF_MATCH='"1"').status_code == 204
-    assert _member(ctx["ceo"], ctx["dev"])["allocations"][0]["bill"]["source"] == "person"
+    # Sin tarifa del cliente vuelve la venta calculada: 20 / (1 - 0,50) = 40 con el margen propio.
+    back = _member(ctx["ceo"], ctx["dev"])["allocations"][0]["bill"]
+    assert back == {"amount": "40.00", "currency": "USD", "source": "person"}
 
 
 def test_role_names_are_unique_and_editable(ctx) -> None:  # type: ignore[no-untyped-def]
     role = _role(ctx["ceo"])
-    dup = ctx["ceo"].post(
-        f"{T}/roles", {"name": "desarrollador senior", "bill_rate": "40", "bill_currency": "USD"}, format="json"
-    )
-    assert dup.status_code == 409
-    body = {"name": "Dev Senior", "bill_rate": "55", "bill_currency": "USD", "is_active": True}
+    dup = {"name": "desarrollador senior", "target_margin_pct": "40", "project_access": "DEVELOPER"}
+    assert ctx["ceo"].post(f"{T}/roles", dup, format="json").status_code == 409
+    body = {"name": "Dev Senior", "target_margin_pct": "35", "project_access": "QA", "is_active": True}
     updated = ctx["ceo"].put(f"{T}/roles/{role['id']}", body, format="json", HTTP_IF_MATCH='"1"')
     assert updated.status_code == 200
-    assert updated.json()["bill_rate"] == "55.00"
+    assert updated.json()["target_margin_pct"] == "35.00"
     assert ctx["ceo"].put(f"{T}/roles/{role['id']}", body, format="json", HTTP_IF_MATCH='"1"').status_code == 412
     assert AuditEvent.objects.filter(action="team.role.updated").exists()
 
 
-def test_margin_usd_cost_role_rate(ctx) -> None:  # type: ignore[no-untyped-def]
-    role = _role(ctx["ceo"], rate="50")
+def test_margin_usd_cost_role_margin(ctx) -> None:  # type: ignore[no-untyped-def]
+    role = _role(ctx["ceo"], margin="60")
     assert _finance(ctx["ceo"], ctx["dev"], role["id"]).status_code == 200
     _cost(ctx, "20", "USD")
     _allocate(ctx)
     member = _member(ctx["ceo"], ctx["dev"])
-    assert member["team_role"]["name"] == "Desarrollador Senior"
+    assert member["team_role"] == {"id": role["id"], "name": "Desarrollador Senior", "target_margin_pct": "60.00"}
+    assert (member["target_margin_pct"], member["margin_source"], member["own_margin_pct"]) == ("60.00", "role", None)
+    # 20 / (1 - 0,60) = 50.
     assert member["bill"] == {"amount": "50.00", "currency": "USD", "source": "role"}
     assert member["margin_hour_usd"] == "30.00"
     assert member["margin_pct"] == "60.0"
@@ -180,14 +192,14 @@ def test_margin_usd_cost_role_rate(ctx) -> None:  # type: ignore[no-untyped-def]
 
 
 def test_person_and_project_overrides_take_precedence(ctx) -> None:  # type: ignore[no-untyped-def]
-    role = _role(ctx["ceo"], rate="50")
+    role = _role(ctx["ceo"])
     _finance(ctx["ceo"], ctx["dev"], role["id"])
-    assert _finance(ctx["ceo"], ctx["dev"], role["id"], version=1, rate="60", currency="USD").status_code == 200
+    assert _finance(ctx["ceo"], ctx["dev"], role["id"], version=1, margin="50").status_code == 200
     _cost(ctx, "20", "USD")
     _allocate(ctx, bill_rate_override="70", bill_override_currency="USD")
     member = _member(ctx["ceo"], ctx["dev"])
     assert member["bill"]["source"] == "person"
-    assert member["bill"]["amount"] == "60.00"
+    assert member["bill"]["amount"] == "40.00"
     assert member["allocations"][0]["bill"] == {"amount": "70.00", "currency": "USD", "source": "allocation"}
     assert member["allocations"][0]["margin_hour_usd"] == "50.00"
     bad = _allocate_raw(ctx, bill_rate_override="70", bill_override_currency="")
@@ -214,7 +226,7 @@ def _allocate_raw(ctx: dict[str, Any], **extra: Any):  # type: ignore[no-untyped
     body = {
         "user_id": str(ctx["dev"].id),
         "project_id": other["id"],
-        "role": "DEVELOPER",
+        "team_role_id": _dev_backend(),
         "monthly_hours": "10",
         "start_date": timezone.localdate().isoformat(),
         **extra,
@@ -223,7 +235,7 @@ def _allocate_raw(ctx: dict[str, Any], **extra: Any):  # type: ignore[no-untyped
 
 
 def test_cop_cost_uses_reference_rate_then_payment_rate(ctx) -> None:  # type: ignore[no-untyped-def]
-    role = _role(ctx["ceo"], rate="40")
+    role = _role(ctx["ceo"], margin="50")
     _finance(ctx["ceo"], ctx["dev"], role["id"])
     _cost(ctx, "80000", "COP")
     _allocate(ctx)
@@ -316,3 +328,213 @@ def test_payment_rules(ctx) -> None:  # type: ignore[no-untyped-def]
     assert paid.status_code == 200
     assert paid.json()["payment_fx_usd_cop"] is None
     assert paid.json()["paid_amount_usd"] == "2000.00"
+
+
+def test_default_roles_have_required_margin(ctx) -> None:  # type: ignore[no-untyped-def]
+    roles = {r["name"]: r for r in ctx["ceo"].get(f"{T}/roles").json()}
+    defaults = ("CEO", "CTO", "Project Manager", "Product Owner (PO)", "QA", "Dev Frontend", "Dev Backend")
+    defaults += ("Dev Fullstack", "Designer", "DevOps", "IT Analyst")
+    for name in defaults:
+        assert roles[name]["target_margin_pct"] == "40.00"
+        assert roles[name]["follows_default"] is True  # Siguen el margen por defecto (40 % inicial).
+        assert "bill_rate" not in roles[name]
+    # El margen propio del rol, si se pone, va de más de 0 a 95 %; el permiso en proyectos es obligatorio.
+    for body in (
+        {"name": "Data Engineer", "target_margin_pct": "30"},
+        {"name": "ML", "target_margin_pct": "0", "project_access": "DEVELOPER"},
+        {"name": "ML", "target_margin_pct": "96", "project_access": "DEVELOPER"},
+    ):
+        assert ctx["ceo"].post(f"{T}/roles", body, format="json").status_code in (400, 422)
+    # El rol de la persona también es obligatorio.
+    assert _finance(ctx["ceo"], ctx["dev"], None).status_code in (400, 422)
+    # Ya no hay tarifa de venta fija por persona.
+    body = {"team_role_id": roles["QA"]["id"], "bill_rate_override": "70", "bill_override_currency": "USD"}
+    fixed = ctx["ceo"].put(f"{T}/members/{ctx['dev'].id}/finance", body, format="json", HTTP_IF_MATCH='"0"')
+    assert fixed.status_code in (400, 422)
+
+
+def test_default_margin_is_a_live_variable(ctx) -> None:  # type: ignore[no-untyped-def]
+    url = f"{T}/default-margin"
+    assert ctx["ceo"].get(url).json()["default_margin_pct"] == "40.00"
+    # Rol sin margen propio: sigue el por defecto. Rol con margen propio: no cambia.
+    follows = _role(ctx["ceo"], name="Data Engineer", margin=None)
+    assert (follows["target_margin_pct"], follows["follows_default"]) == ("40.00", True)
+    own = _role(ctx["ceo"], name="Arquitecto", margin="55")
+    _cost(ctx, "30", "USD")
+    assert _finance(ctx["ceo"], ctx["dev"], follows["id"]).status_code == 200
+    assert _member(ctx["ceo"], ctx["dev"])["bill"]["amount"] == "50.00"  # 30 / (1 - 0,40)
+    # Solo el CEO lo cambia; fuera de rango se rechaza.
+    assert ctx["cto"].put(url, {"default_margin_pct": "30"}, format="json").status_code == 403
+    assert ctx["cto"].get(url).status_code == 403
+    assert ctx["ceo"].put(url, {"default_margin_pct": "0"}, format="json").status_code in (400, 422)
+    changed = ctx["ceo"].put(url, {"default_margin_pct": "25"}, format="json")
+    assert changed.status_code == 200, changed.json()
+    assert changed.json()["default_margin_pct"] == "25.00"
+    roles = {r["name"]: r for r in ctx["ceo"].get(f"{T}/roles").json()}
+    assert roles["Data Engineer"]["target_margin_pct"] == "25.00"
+    assert roles["Dev Backend"]["target_margin_pct"] == "25.00"
+    assert roles["Arquitecto"]["target_margin_pct"] == own["target_margin_pct"] == "55.00"
+    # La venta se recalcula de inmediato: 30 / (1 - 0,25) = 40.
+    assert _member(ctx["ceo"], ctx["dev"])["bill"]["amount"] == "40.00"
+    assert AuditEvent.objects.filter(action="team.default_margin.set").exists()
+
+
+def test_bill_comes_from_cost_and_margin(ctx) -> None:  # type: ignore[no-untyped-def]
+    role = _role(ctx["ceo"], margin="40")
+    _cost(ctx, "30", "USD")
+    _allocate(ctx)
+    _allocate(ctx, hourly_cost_override="60", override_currency="USD", project_id=_second_project(ctx))
+    assert _finance(ctx["ceo"], ctx["dev"], role["id"]).status_code == 200
+    member = _member(ctx["ceo"], ctx["dev"])
+    # 30 / (1 - 0,40) = 50: el margen en % sobre la venta es exactamente el del rol.
+    assert member["bill"] == {"amount": "50.00", "currency": "USD", "source": "role"}
+    assert member["margin_pct"] == "40.0"
+    rows = {r["cost"]["amount"]: r for r in member["allocations"]}
+    assert rows["60.00"]["bill"] == {"amount": "100.00", "currency": "USD", "source": "role"}
+    assert rows["60.00"]["margin_pct"] == "40.0"
+    # Margen propio de la persona: reemplaza el del rol.
+    assert _finance(ctx["ceo"], ctx["dev"], role["id"], version=1, margin="25").status_code == 200
+    member = _member(ctx["ceo"], ctx["dev"])
+    assert (member["own_margin_pct"], member["target_margin_pct"], member["margin_source"]) == (
+        "25.00",
+        "25.00",
+        "person",
+    )
+    assert member["bill"] == {"amount": "40.00", "currency": "USD", "source": "person"}
+    # Fuera de rango se rechaza; vacío vuelve al del rol.
+    assert _finance(ctx["ceo"], ctx["dev"], role["id"], version=2, margin="100").status_code in (400, 422)
+    assert _finance(ctx["ceo"], ctx["dev"], role["id"], version=2).status_code == 200
+    assert _member(ctx["ceo"], ctx["dev"])["bill"]["source"] == "role"
+    assert AuditEvent.objects.filter(action="team.member_finance.set").count() == 3
+
+
+def test_project_roles_are_the_global_roles(ctx) -> None:  # type: ignore[no-untyped-def]
+    roles = {r["name"]: r for r in ctx["ceo"].get(f"{T}/roles").json()}
+    names = ("CTO", "Project Manager", "QA", "Designer", "Dev Backend")
+    access = {name: roles[name]["project_access"] for name in names}
+    assert access == {
+        "CTO": "PROJECT",
+        "Project Manager": "PROJECT",
+        "QA": "QA",
+        "Designer": "DESIGN",
+        "Dev Backend": "DEVELOPER",
+    }
+    # El CTO asigna: ve los roles activos, pero sin márgenes.
+    options = ctx["cto"].get(f"{T}/role-options")
+    assert options.status_code == 200
+    assert {"id", "name", "project_access"} == set(options.json()[0])
+    assert ctx["dev_api"].get(f"{T}/role-options").status_code == 403
+    # Sin rol en la asignación ni rol en la persona: hay que elegirlo.
+    body = {
+        "user_id": str(ctx["dev"].id),
+        "project_id": ctx["project"]["id"],
+        "monthly_hours": "40",
+        "start_date": timezone.localdate().isoformat(),
+    }
+    assert ctx["ceo"].post(f"{T}/allocations", body, format="json").status_code in (400, 422)
+    # Sin rol en la asignación: se usa el principal de la persona (QA) y su permiso en el proyecto.
+    finance = {"team_role_id": roles["QA"]["id"], "extra_role_ids": [roles["Project Manager"]["id"]]}
+    url = f"{T}/members/{ctx['dev'].id}/finance"
+    assert ctx["ceo"].put(url, finance, format="json", HTTP_IF_MATCH='"0"').status_code == 200
+    created = ctx["ceo"].post(f"{T}/allocations", body, format="json")
+    assert created.status_code == 201, created.json()
+    assert created.json()["team_role"] == {"id": roles["QA"]["id"], "name": "QA"}
+    assert created.json()["role"] == "QA"
+    # Con otro de sus roles: manda ese (Project Manager → permiso PROJECT).
+    other = ctx["cto"].post(
+        f"{T}/allocations",
+        {**body, "project_id": _second_project(ctx), "team_role_id": roles["Project Manager"]["id"]},
+        format="json",
+    )
+    assert other.status_code == 201, other.json()
+    assert (other.json()["role"], other.json()["team_role"]["name"]) == ("PROJECT", "Project Manager")
+    detail = ctx["cto"].get(f"{T}/members/{ctx['dev'].id}").json()
+    assert detail["team_role"] == {"id": roles["QA"]["id"], "name": "QA"}
+    # El permiso en proyectos es obligatorio y válido al crear un rol.
+    bad = {"name": "X", "target_margin_pct": "30", "project_access": "CEO"}
+    assert ctx["ceo"].post(f"{T}/roles", bad, format="json").status_code in (400, 422)
+
+
+def test_person_has_several_roles_and_is_assigned_with_one_of_them(ctx) -> None:  # type: ignore[no-untyped-def]
+    roles = {r["name"]: r for r in ctx["ceo"].get(f"{T}/roles").json()}
+    body = {"team_role_id": roles["Dev Backend"]["id"], "extra_role_ids": [roles["DevOps"]["id"], roles["QA"]["id"]]}
+    url = f"{T}/members/{ctx['dev'].id}/finance"
+    assert ctx["ceo"].put(url, body, format="json", HTTP_IF_MATCH='"0"').status_code == 200
+    member = _member(ctx["ceo"], ctx["dev"])
+    assert member["team_role"]["name"] == "Dev Backend"  # El margen sale del principal.
+    assert [r["name"] for r in member["extra_roles"]] == ["DevOps", "QA"]
+    # El CTO ve sus roles (sin márgenes) para asignarla.
+    detail = ctx["cto"].get(f"{T}/members/{ctx['dev'].id}").json()
+    assert [(r["name"], r["principal"]) for r in detail["team_roles"]] == [
+        ("Dev Backend", True),
+        ("DevOps", False),
+        ("QA", False),
+    ]
+    # Al asignar se elige entre los suyos; otro rol se rechaza.
+    alloc = {
+        "user_id": str(ctx["dev"].id),
+        "project_id": ctx["project"]["id"],
+        "monthly_hours": "20",
+        "start_date": timezone.localdate().isoformat(),
+    }
+    designer = {**alloc, "team_role_id": roles["Designer"]["id"]}
+    assert ctx["cto"].post(f"{T}/allocations", designer, format="json").status_code in (400, 422)
+    devops = ctx["cto"].post(f"{T}/allocations", {**alloc, "team_role_id": roles["DevOps"]["id"]}, format="json")
+    assert devops.status_code == 201, devops.json()
+    assert (devops.json()["team_role"]["name"], devops.json()["role"]) == ("DevOps", "DEVOPS")
+    # Sin enviar otros roles no cambian; con lista vacía se quitan.
+    only = {"team_role_id": roles["Dev Backend"]["id"]}
+    assert ctx["ceo"].put(url, only, format="json", HTTP_IF_MATCH='"1"').status_code == 200
+    assert len(_member(ctx["ceo"], ctx["dev"])["extra_roles"]) == 2
+    assert ctx["ceo"].put(url, {**only, "extra_role_ids": []}, format="json", HTTP_IF_MATCH='"2"').status_code == 200
+    assert _member(ctx["ceo"], ctx["dev"])["extra_roles"] == []
+
+
+def test_company_dates_and_people_without_tasks_alert(ctx) -> None:  # type: ignore[no-untyped-def]
+    url = f"{T}/members/{ctx['dev'].id}/profile"
+    base = {"position": "Dev", "area": "", "phone": "", "city": "", "contract_type": ""}
+    bad = {**base, "start_date": "2026-05-01", "end_date": "2026-04-01"}
+    assert ctx["cto"].put(url, bad, format="json", HTTP_IF_MATCH='"0"').status_code in (400, 422)
+    ok = ctx["cto"].put(url, {**base, "start_date": "2026-05-01", "end_date": None}, format="json", HTTP_IF_MATCH='"0"')
+    assert ok.status_code == 200, ok.json()
+    assert ok.json()["profile"]["start_date"] == "2026-05-01"
+    # Sin tareas abiertas: aparece en la alerta de C-level.
+    overview = ctx["cto"].get(f"{T}/members").json()
+    assert str(ctx["dev"].id) in {m["id"] for m in overview["idle_members"]}
+    # Con una tarea abierta asignada sale de la alerta.
+    project = Project.objects.get(id=ctx["project"]["id"])
+    Task.objects.create(
+        company_id=project.company_id,
+        project=project,
+        number=1,
+        title="Algo",
+        assignee=ctx["dev"],
+        created_by=ctx["ceo_user"],
+    )
+    overview = ctx["cto"].get(f"{T}/members").json()
+    assert str(ctx["dev"].id) not in {m["id"] for m in overview["idle_members"]}
+    dev_row = next(m for m in overview["members"] if m["id"] == str(ctx["dev"].id))
+    assert dev_row["open_tasks"] == 1
+    # Ya retirado (fecha de retiro pasada) no se alerta aunque no tenga tareas.
+    Task.objects.update(status=Task.Status.DONE)
+    retired = {**base, "start_date": "2026-01-01", "end_date": "2026-02-01"}
+    assert ctx["cto"].put(url, retired, format="json", HTTP_IF_MATCH='"1"').status_code == 200
+    overview = ctx["cto"].get(f"{T}/members").json()
+    assert str(ctx["dev"].id) not in {m["id"] for m in overview["idle_members"]}
+
+
+def _second_project(ctx: dict[str, Any]) -> str:
+    project = ctx["ceo"].post(
+        "/api/v1/projects",
+        {
+            "company_id": ctx["project"]["company"],
+            "client_id": ctx["project"]["client"],
+            "name": "App",
+            "code": "ACME-02",
+            "billing_model": "HOURLY",
+            "currency": "USD",
+        },
+        format="json",
+    )
+    assert project.status_code == 201, project.json()
+    return project.json()["id"]  # type: ignore[no-any-return]

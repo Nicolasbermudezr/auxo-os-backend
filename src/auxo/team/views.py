@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from auxo.access.permissions import IsAuthenticatedActive, grants_for, require
-from auxo.access.roles import Perm, Role
+from auxo.access.roles import Perm
 from auxo.core import private_files as files
 from auxo.core.concurrency import etag, expected_version
 from auxo.core.errors import NotFound, ReauthenticationRequired
@@ -34,6 +34,7 @@ from auxo.team.serializers import (
     AllocationIn,
     AllocationUpdateIn,
     ClientRateIn,
+    DefaultMarginIn,
     FxIn,
     MemberFinanceIn,
     PhotoIn,
@@ -189,7 +190,7 @@ class AllocationsView(APIView):
             grants=grants_for(request),
             user_id=v["user_id"],
             project_id=v["project_id"],
-            role=Role(v["role"]),
+            team_role_id=v["team_role_id"],
             monthly_hours=v["monthly_hours"],
             start_date=v["start_date"],
             end_date=v["end_date"],
@@ -271,6 +272,35 @@ class FinanceView(APIView):
         return Response(finance.margins(grants_for(request), month, user_id))
 
 
+class DefaultMarginView(APIView):
+    """GET/PUT: margen por defecto de los roles sin margen propio (variable editable en vivo). Solo el CEO."""
+
+    permission_classes = [_TEAM]
+
+    def get(self, request: Request) -> Response:
+        return Response(finance.get_default_margin(grants_for(request)))
+
+    def put(self, request: Request) -> Response:
+        data = DefaultMarginIn(data=request.data)
+        data.is_valid(raise_exception=True)
+        finance.set_default_margin(
+            actor=request_user(request),
+            grants=grants_for(request),
+            value=data.validated_data["default_margin_pct"],
+            ip=client_ip(request),
+        )
+        return Response(finance.get_default_margin(grants_for(request)))
+
+
+class TeamRoleOptionsView(APIView):
+    """Roles activos para asignar a un proyecto (CEO y CTO, sin márgenes)."""
+
+    permission_classes = [_TEAM]
+
+    def get(self, request: Request) -> Response:
+        return Response(services.role_options(grants_for(request)))
+
+
 class TeamRolesView(APIView):
     permission_classes = [_TEAM]
 
@@ -311,7 +341,7 @@ class TeamRoleDetailView(APIView):
 
 
 class MemberFinanceView(APIView):
-    """PUT: rol del equipo y tarifa de venta propia (If-Match con la versión; 0 si aún no tiene)."""
+    """PUT: rol del equipo y margen propio opcional (If-Match con la versión; 0 si aún no tiene). Solo el CEO."""
 
     permission_classes = [_TEAM]
 
@@ -325,8 +355,8 @@ class MemberFinanceView(APIView):
             user_id=user_id,
             expected_version=expected_version(request),
             team_role_id=v["team_role_id"],
-            bill_rate_override=v["bill_rate_override"],
-            bill_override_currency=v["bill_override_currency"],
+            target_margin_pct=v["target_margin_pct"],
+            extra_role_ids=v["extra_role_ids"],
             ip=client_ip(request),
         )
         response = Response(finance.margins(grants_for(request), None, user_id))

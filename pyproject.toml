@@ -37,7 +37,7 @@ disallow_untyped_decorators = false
 warn_return_any = false
 
 [[tool.mypy.overrides]]
-module = ["drf_spectacular.*", "unfold.*", "whitenoise.*"]
+module = ["drf_spectacular.*", "unfold.*", "whitenoise.*", "constance.*"]
 ignore_missing_imports = true
 
 [tool.django-stubs]
@@ -73,7 +73,7 @@ forbidden_modules = ["auxo.access", "auxo.delivery.services", "auxo.delivery.vie
 [[tool.importlinter.contracts]]
 name = "Nadie depende del admin (es una capa de presentación más, como las vistas)"
 type = "forbidden"
-source_modules = ["auxo.core", "auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing"]
+source_modules = ["auxo.core", "auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing", "auxo.vendors"]
 forbidden_modules = ["auxo.backoffice"]
 
 [[tool.importlinter.contracts]]
@@ -165,3 +165,21 @@ name = "Los modelos de peticiones no dependen de lógica de acceso ni de vistas"
 type = "forbidden"
 source_modules = ["auxo.intake.models"]
 forbidden_modules = ["auxo.access", "auxo.intake.services", "auxo.intake.views"]
+
+[[tool.importlinter.contracts]]
+name = "Ningún módulo depende de Proveedores (gastos de Brex y su token no se filtran)"
+type = "forbidden"
+source_modules = ["auxo.core", "auxo.identity", "auxo.access", "auxo.organization", "auxo.audit", "auxo.events", "auxo.delivery", "auxo.timeoff", "auxo.fees", "auxo.team", "auxo.billing", "auxo.chat", "auxo.docs", "auxo.intake"]
+forbidden_modules = ["auxo.vendors"]
+
+[[tool.importlinter.contracts]]
+name = "Proveedores no conoce facturación, honorarios, chat, documentación ni peticiones"
+type = "forbidden"
+source_modules = ["auxo.vendors"]
+forbidden_modules = ["auxo.billing", "auxo.fees", "auxo.chat", "auxo.docs", "auxo.intake"]
+
+[[tool.importlinter.contracts]]
+name = "Los modelos de proveedores no dependen de lógica de acceso ni de vistas"
+type = "forbidden"
+source_modules = ["auxo.vendors.models"]
+forbidden_modules = ["auxo.access", "auxo.vendors.services", "auxo.vendors.views"]

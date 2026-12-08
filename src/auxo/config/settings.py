@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "rest_framework_simplejwt.token_blacklist",  # Registro de refresh emitidos/rotados (ADR-016)
     "drf_spectacular",
+    "constance",  # Variables editables en vivo (ver CONSTANCE_CONFIG)
     "auxo.core",
     "auxo.organization",
     "auxo.identity",
@@ -65,6 +67,7 @@ INSTALLED_APPS = [
     "auxo.chat",
     "auxo.docs",
     "auxo.intake",
+    "auxo.vendors",
     "auxo.backoffice",
 ]
 
@@ -310,6 +313,30 @@ AUXO_QUICKBOOKS: dict[str, Any] = {
     "MINOR_VERSION": "75",
     "AUTH_ATTEMPT_TTL": timedelta(minutes=10),
     "HTTP_TIMEOUT": (5, 20),  # (conexión, lectura) en segundos
+}
+
+# --- Variables editables en vivo (django-constance, guardadas en la base). Se cambian desde la web (solo el CEO);
+# el valor de aquí es solo el inicial. Leer siempre con `constance.config.<NOMBRE>`.
+CONSTANCE_BACKEND = "constance.backends.database.DatabaseBackend"
+CONSTANCE_CONFIG: dict[str, tuple[Any, str, type]] = {
+    "DEFAULT_ROLE_MARGIN_PCT": (
+        Decimal("40"),
+        "Margen por defecto (%) sobre la venta de los roles que no tienen uno propio. Mayor que 0 y hasta 95.",
+        Decimal,
+    ),
+}
+
+# --- Brex (gastos de proveedores). Credenciales SOLO del backend (.env.brex / gestor de secretos).
+# Sin BREX_API_TOKEN la integración queda apagada (503 «Brex no configurado»). El secreto del webhook es opcional:
+# sin él se pide a Brex con el token (GET /v1/webhooks/secrets). Durante una rotación pueden ir dos, separados por
+# espacio. Ver .env.brex.example.
+AUXO_BREX: dict[str, Any] = {
+    "API_TOKEN": env("BREX_API_TOKEN"),
+    "WEBHOOK_SECRETS": [s for s in env("BREX_WEBHOOK_SECRET").replace(",", " ").split() if s],
+    "API_BASE": env("BREX_API_BASE", "https://api.brex.com"),
+    "HTTP_TIMEOUT": (5, 30),  # (conexión, lectura) en segundos
+    # Antigüedad máxima del `Webhook-Timestamp` (evita reenvíos de un mensaje capturado).
+    "WEBHOOK_TOLERANCE_SECONDS": 300,
 }
 
 # --- Google Drive (Documentación de proyectos). Credenciales SOLO del backend (.env.google / gestor de secretos).

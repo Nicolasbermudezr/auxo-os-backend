@@ -1,12 +1,13 @@
 """Finanzas del equipo (Finanzas: Equipo y márgenes). Solo el CEO (`pricing.cost.view`).
 
-- **Roles del equipo** (`TeamRole`): tarifa de venta general por hora (lo que AUXO factura por una hora de quien
-  ocupa el rol) y costo de referencia.
+- **Roles del equipo** (`TeamRole`): margen objetivo obligatorio en % sobre la venta y costo de referencia.
+- **Costo** por hora: el pactado con cada persona (vigente, team.services) o el propio de la asignación, en USD o COP.
+- **Venta** por hora calculada: costo / (1 - margen), con el margen propio de la persona o, si no tiene, el de su
+  rol (40 % sobre 30 USD/h = 50 USD/h). Queda en la moneda del costo.
 - **Tarifario por cliente** (`ClientRoleRate`): lo que cada cliente paga por hora de cada rol.
-- **Tarifa de venta efectiva** de una persona en un proyecto: la propia de la asignación → la del tarifario del
-  cliente para su rol → la propia de la persona → la general de su rol. Solo alimenta los márgenes: la factura
-  al cliente sigue usando la tarifa del proyecto.
-- **Costo** por hora: el de la asignación o el vigente de la persona (team.services), en USD o COP.
+- **Venta efectiva** de una persona en un proyecto: la propia de la asignación → la del tarifario del cliente para
+  su rol → la calculada con costo + margen. Solo alimenta los márgenes: la factura al cliente sigue usando la
+  tarifa del proyecto.
 - **Tasa USD/COP** para pasar a dólares lo que se paga en pesos: la de los pagos cerrados del mes (Honorarios →
   «Marcar como pagada», ponderada por monto); si aún no hay pago, la tasa de referencia del mes (o la última).
 - **Margen** = tarifa de venta - costo, por hora y por mes (horas asignadas al mes), todo en USD.
@@ -34,6 +35,7 @@ from auxo.delivery.models import Client
 from auxo.fees.models import FeeInvoice
 from auxo.identity.models import User
 from auxo.team.models import (
+    ALLOCATION_ROLES,
     Allocation,
     ClientRoleRate,
     CostRate,
@@ -42,6 +44,7 @@ from auxo.team.models import (
     FxReferenceRate,
     MemberFinance,
     TeamRole,
+    default_role_margin,
 )
 from auxo.team.services import TeamRuleViolation, _effective, _name, _rates_by_user, _require_costs
 
@@ -50,6 +53,7 @@ ZERO = Decimal("0")
 FX_MIN = Decimal("1000")
 FX_MAX = Decimal("20000")
 MAX_RATE = Decimal("9999999999.99")
+MAX_MARGIN_PCT = Decimal("95")
 
 
 def _money(value: Decimal | None) -> str | None:
@@ -61,6 +65,11 @@ def _check_pair(amount: Decimal | None, currency: str, label: str) -> None:
         raise TeamRuleViolation(f"Indica {label} y su moneda, o deja ambos vacíos.")
     if amount is not None and not ZERO < amount <= MAX_RATE:
         raise TeamRuleViolation(f"{label[0].upper()}{label[1:]} debe ser mayor que cero.")
+
+
+def _check_margin(value: Decimal) -> None:
+    if not ZERO < value <= MAX_MARGIN_PCT:
+        raise TeamRuleViolation(f"El margen debe ser mayor que 0 % y como máximo {MAX_MARGIN_PCT} %.")
 
 
 def _check_fx(value: Decimal) -> None:
@@ -76,13 +85,15 @@ def month_bounds(month: date) -> tuple[date, date]:
 # --- Roles del equipo ------------------------------------------------------------------------------
 
 
-def role_out(role: TeamRole, members: int = 0) -> dict[str, Any]:
+def role_out(role: TeamRole, members: int = 0, *, default: Decimal | None = None) -> dict[str, Any]:
     return {
         "id": str(role.id),
         "name": role.name,
         "description": role.description,
-        "bill_rate": _money(role.bill_rate),
-        "bill_currency": role.bill_currency,
+        # Margen que rige (propio o el por defecto) y si sigue el por defecto (cambia cuando cambia la variable).
+        "target_margin_pct": _money(role.effective_margin_pct(default)),
+        "follows_default": role.follows_default_margin,
+        "project_access": role.project_access,
         "reference_cost": _money(role.reference_cost),
         "reference_cost_currency": role.reference_cost_currency,
         "is_active": role.is_active,
@@ -97,22 +108,57 @@ def list_roles(grants: list[policy.Grant]) -> list[dict[str, Any]]:
     for role_id in MemberFinance.objects.exclude(team_role=None).values_list("team_role_id", flat=True):
         counts[role_id] += 1
     roles = TeamRole.objects.order_by("-is_active", "name")
-    return [role_out(r, counts[r.id]) for r in roles]
+    default = default_role_margin()
+    return [role_out(r, counts[r.id], default=default) for r in roles]
+
+
+# --- Margen por defecto (variable editable en vivo, django-constance) ------------------------------
+
+
+def get_default_margin(grants: list[policy.Grant]) -> dict[str, Any]:
+    _require_costs(grants)
+    return {
+        "default_margin_pct": _money(default_role_margin()),
+        "roles_following": TeamRole.objects.filter(target_margin_pct__isnull=True).count(),
+    }
+
+
+def set_default_margin(*, actor: User, grants: list[policy.Grant], value: Decimal, ip: str | None = None) -> None:
+    """Cambia el margen por defecto: rige de inmediato en todos los roles sin margen propio."""
+    from constance import config
+
+    _require_costs(grants)
+    _check_margin(value)
+    before = default_role_margin()
+    with transaction.atomic():
+        config.DEFAULT_ROLE_MARGIN_PCT = value
+        audit.record(
+            "team.default_margin.set",
+            actor_id=actor.id,
+            entity_type="setting",
+            entity_id="DEFAULT_ROLE_MARGIN_PCT",
+            changes={"default_margin_pct": [_money(before), _money(value)]},
+            ip=ip,
+        )
 
 
 def _role_fields(data: dict[str, Any]) -> dict[str, Any]:
     name = " ".join(str(data["name"]).split())[:80]
     if len(name) < 2:
         raise TeamRuleViolation("El rol necesita un nombre.")
-    bill = data["bill_rate"]
-    if not ZERO < bill <= MAX_RATE:
-        raise TeamRuleViolation("La tarifa de venta debe ser mayor que cero.")
+    # Sin margen propio el rol sigue el margen por defecto (siempre tiene uno que rige).
+    margin = data.get("target_margin_pct")
+    if margin is not None:
+        _check_margin(margin)
+    access = data.get("project_access")
+    if access not in {r.value for r in ALLOCATION_ROLES}:
+        raise TeamRuleViolation("Elige el permiso que da el rol en un proyecto.")
     _check_pair(data.get("reference_cost"), data.get("reference_cost_currency", ""), "el costo de referencia")
     return {
         "name": name,
         "description": str(data.get("description", "")).strip()[:300],
-        "bill_rate": bill,
-        "bill_currency": data["bill_currency"],
+        "target_margin_pct": margin,
+        "project_access": access,
         "reference_cost": data.get("reference_cost"),
         "reference_cost_currency": data.get("reference_cost_currency", ""),
     }
@@ -177,7 +223,7 @@ def update_role(
     return role
 
 
-# --- Rol y tarifa de venta de la persona ----------------------------------------------------------
+# --- Rol y margen de la persona -------------------------------------------------------------------
 
 
 def set_member_finance(
@@ -186,45 +232,53 @@ def set_member_finance(
     grants: list[policy.Grant],
     user_id: UUID,
     expected_version: int,
-    team_role_id: UUID | None,
-    bill_rate_override: Decimal | None,
-    bill_override_currency: str,
+    team_role_id: UUID,
+    target_margin_pct: Decimal | None = None,
+    extra_role_ids: list[UUID] | None = None,
     ip: str | None = None,
 ) -> MemberFinance:
-    """Rol del equipo y tarifa de venta propia de la persona. `expected_version` 0 = aún no tiene."""
+    """Rol principal (obligatorio; de él sale el margen), otros roles que también cumple y margen propio (None = el
+    de su rol principal). `expected_version` 0 = aún no tiene. `extra_role_ids` None = no cambian."""
     _require_costs(grants)
-    _check_pair(bill_rate_override, bill_override_currency, "la tarifa de venta propia")
+    if target_margin_pct is not None:
+        _check_margin(target_margin_pct)
     with transaction.atomic():
         target = User.objects.select_for_update().filter(id=user_id).first()
         if target is None:
             raise NotFound()
         if target.status == User.Status.DEACTIVATED:
             raise TeamRuleViolation("La persona está desactivada.")
-        role = None
-        if team_role_id is not None:
-            role = TeamRole.objects.filter(id=team_role_id).first()
-            if role is None:
-                raise TeamRuleViolation("El rol no existe.")
+        role = TeamRole.objects.filter(id=team_role_id).first()
+        if role is None:
+            raise TeamRuleViolation("El rol no existe.")
         current = MemberFinance.objects.select_for_update().filter(user=target).first()
         check_version(current.version if current else 0, expected_version)
-        if role is not None and not role.is_active and (current is None or current.team_role_id != role.id):
+        if not role.is_active and (current is None or current.team_role_id != role.id):
             raise TeamRuleViolation("Ese rol está inactivo.")
         finance = current or MemberFinance(user=target, version=0, updated_by=actor)
         finance.team_role = role
-        finance.bill_rate_override = bill_rate_override
-        finance.bill_override_currency = bill_override_currency
+        finance.target_margin_pct = target_margin_pct
         finance.updated_by = actor
         finance.version += 1
         finance.save()
+        if extra_role_ids is not None:
+            wanted = set(extra_role_ids) - {role.id}
+            kept = {r.id for r in finance.extra_roles.all()}
+            extras = list(TeamRole.objects.filter(id__in=wanted))
+            if len(extras) != len(wanted):
+                raise TeamRuleViolation("Alguno de los roles no existe.")
+            if any(not r.is_active and r.id not in kept for r in extras):
+                raise TeamRuleViolation("Alguno de los roles está inactivo.")
+            finance.extra_roles.set(extras)
         audit.record(
             "team.member_finance.set",
             actor_id=actor.id,
             entity_type="user",
             entity_id=target.id,
             changes={
-                "team_role": role.name if role else None,
-                "bill_rate_override": _money(bill_rate_override),
-                "bill_override_currency": bill_override_currency,
+                "team_role": role.name,
+                "extra_roles": sorted(r.name for r in finance.extra_roles.all()),
+                "target_margin_pct": _money(target_margin_pct),
             },
             ip=ip,
         )
@@ -321,7 +375,7 @@ def delete_client_rate(
     expected_version: int,
     ip: str | None = None,
 ) -> None:
-    """Quita la tarifa del cliente para un rol: vuelve a regir la de la persona o la general del rol."""
+    """Quita la tarifa del cliente para un rol: vuelve a regir la venta calculada con costo + margen."""
     _require_costs(grants)
     with transaction.atomic():
         rate = (
@@ -455,15 +509,25 @@ class Rate:
     source: str
 
 
-def _member_bill(finance: MemberFinance | None) -> Rate | None:
+def _member_margin(finance: MemberFinance | None, default: Decimal) -> tuple[Decimal, str] | None:
+    """Margen que rige para la persona y su origen: el propio («person») o el de su rol («role»; si el rol no tiene
+    uno propio, el margen por defecto `default`)."""
     if finance is None:
         return None
-    if finance.bill_rate_override is not None:
-        return Rate(finance.bill_rate_override, finance.bill_override_currency, "person")
-    role = finance.team_role
-    if role is not None:
-        return Rate(role.bill_rate, role.bill_currency, "role")
+    if finance.target_margin_pct is not None:
+        return finance.target_margin_pct, "person"
+    if finance.team_role is not None:
+        return finance.team_role.effective_margin_pct(default), "role"
     return None
+
+
+def _member_bill(finance: MemberFinance | None, cost: Rate | None, default: Decimal) -> Rate | None:
+    """Venta por hora calculada: `cost` / (1 - margen), en la moneda del costo. Sin costo o sin rol, no hay."""
+    margin = _member_margin(finance, default)
+    if margin is None or cost is None:
+        return None
+    pct, source = margin
+    return Rate(cost.amount / (1 - pct / 100), cost.currency, source)
 
 
 def _allocation_cost(allocation: Allocation, rates: list[CostRate], on: date) -> Rate | None:
@@ -486,6 +550,7 @@ def _rate_out(rate: Rate | None) -> dict[str, Any] | None:
 def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID | None = None) -> dict[str, Any]:
     """Margen por persona y por asignación del mes (horas asignadas al mes), en USD."""
     _require_costs(grants)
+    default = default_role_margin()  # Se lee una vez (variable editable en vivo).
     first, last = month_bounds(month or timezone.localdate())
     users_qs = User.objects.exclude(status=User.Status.DEACTIVATED).order_by("full_name", "email")
     if user_id is not None:
@@ -495,7 +560,12 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
         raise NotFound()
     ids = [u.id for u in users]
     rates = _rates_by_user(ids)
-    finances = {f.user_id: f for f in MemberFinance.objects.filter(user_id__in=ids).select_related("team_role")}
+    finances = {
+        f.user_id: f
+        for f in MemberFinance.objects.filter(user_id__in=ids)
+        .select_related("team_role")
+        .prefetch_related("extra_roles")
+    }
     profiles = {p.user_id: p for p in EmployeeProfile.objects.filter(user_id__in=ids)}
     reference = _reference_for(first)
     ref_fx = Fx(reference.usd_cop, "reference") if reference else None
@@ -522,7 +592,8 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
         user_rates = rates.get(user.id, [])
         finance = finances.get(user.id)
         person_cost = _effective(user_rates, cost_day)
-        person_bill = _member_bill(finance)
+        person_cost_rate = Rate(person_cost.hourly_cost, person_cost.currency, "person") if person_cost else None
+        person_bill = _member_bill(finance, person_cost_rate, default)
         fx = paid_fx.get(user.id) or ref_fx
         rows = []
         m_revenue = m_cost = m_hours = ZERO
@@ -530,17 +601,15 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
         for a in allocations[user.id]:
             on = max(first, a.start_date)
             cost = _allocation_cost(a, user_rates, on)
-            client_rate = (
-                client_rates_map.get((a.project.client_id, finance.team_role_id))
-                if finance and finance.team_role_id
-                else None
-            )
+            # Tarifario del cliente: el rol con que está en este proyecto (o el principal, en asignaciones antiguas).
+            project_role_id = a.team_role_id or (finance.team_role_id if finance else None)
+            client_rate = client_rates_map.get((a.project.client_id, project_role_id)) if project_role_id else None
             if a.bill_rate_override is not None:
                 bill: Rate | None = Rate(a.bill_rate_override, a.bill_override_currency, "allocation")
             elif client_rate is not None:
                 bill = Rate(client_rate.bill_rate, client_rate.bill_currency, "client")
             else:
-                bill = person_bill
+                bill = _member_bill(finance, cost, default)  # Sobre el costo de esta asignación.
             uses_cop = (cost and cost.currency == Currency.COP) or (bill and bill.currency == Currency.COP)
             row_fx = fx if uses_cop else None
             cost_usd = _to_usd(cost.amount, cost.currency, fx) if cost else None
@@ -577,7 +646,6 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
                     "bill_override_currency": a.bill_override_currency,
                 }
             )
-        person_cost_rate = Rate(person_cost.hourly_cost, person_cost.currency, "person") if person_cost else None
         cost_usd = _to_usd(person_cost.hourly_cost, person_cost.currency, fx) if person_cost else None
         bill_usd = _to_usd(person_bill.amount, person_bill.currency, fx) if person_bill else None
         margin_h = bill_usd - cost_usd if bill_usd is not None and cost_usd is not None else None
@@ -591,6 +659,7 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
         totals["hours"] += m_hours
         profile = profiles.get(user.id)
         role = finance.team_role if finance else None
+        target = _member_margin(finance, default)
         members.append(
             {
                 "id": str(user.id),
@@ -600,10 +669,24 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
                 "has_photo": bool(profile and profile.photo_key),
                 "photo_version": profile.photo_sha256[:12] if profile else "",
                 "position": profile.position if profile else "",
-                "team_role": {"id": str(role.id), "name": role.name} if role else None,
+                "team_role": {
+                    "id": str(role.id),
+                    "name": role.name,
+                    "target_margin_pct": _money(role.effective_margin_pct(default)),
+                }
+                if role
+                else None,
+                # Otros roles que cumple (además del principal); con ellos también se le asigna a proyectos.
+                "extra_roles": sorted(
+                    ({"id": str(r.id), "name": r.name} for r in finance.extra_roles.all()), key=lambda r: r["name"]
+                )
+                if finance
+                else [],
                 "finance_version": finance.version if finance else 0,
-                "bill_rate_override": _money(finance.bill_rate_override) if finance else None,
-                "bill_override_currency": finance.bill_override_currency if finance else "",
+                # Margen propio (None = el del rol) y el que rige con su origen.
+                "own_margin_pct": _money(finance.target_margin_pct) if finance else None,
+                "target_margin_pct": _money(target[0]) if target else None,
+                "margin_source": target[1] if target else None,
                 "cost": _rate_out(person_cost_rate),
                 "bill": _rate_out(person_bill),
                 "fx": {"rate": _money(fx.rate), "source": fx.source} if (fx and needs_fx) else None,
@@ -634,6 +717,7 @@ def margins(grants: list[policy.Grant], month: date | None = None, user_id: UUID
             "margin_pct": _pct(margin, totals["revenue"]),
             "incomplete_members": incomplete,
         },
-        "roles": [role_out(r) for r in TeamRole.objects.filter(is_active=True).order_by("name")],
+        "roles": [role_out(r, default=default) for r in TeamRole.objects.filter(is_active=True).order_by("name")],
+        "default_margin_pct": _money(default),
         "members": members,
     }
