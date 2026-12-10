@@ -1,12 +1,12 @@
 # Imagen de producción de api y worker. Usuario no root, sin herramientas de compilación en la capa final.
-# En CI la imagen base se fija por digest (@sha256:...).
-FROM python:3.13-slim-bookworm AS build
+# Imagen base fijada por digest (@sha256:...); Dependabot propone las actualizaciones.
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 WORKDIR /build
 COPY requirements.txt .
-RUN python -m venv /venv && /venv/bin/pip install --no-deps -r requirements.txt
+RUN python -m venv /venv && /venv/bin/pip install --no-deps --require-hashes -r requirements.txt
 
-FROM python:3.13-slim-bookworm
+FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/venv/bin:$PATH" DJANGO_SETTINGS_MODULE=auxo.config.settings
 RUN groupadd --system --gid 10001 auxo && useradd --system --uid 10001 --gid auxo --no-create-home auxo
 COPY --from=build /venv /venv

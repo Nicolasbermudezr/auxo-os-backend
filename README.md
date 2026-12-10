@@ -84,7 +84,7 @@ Aparece el formulario en `http://localhost:<AUXO_WEB_PORT>/login` y en `http://l
 ### Pruebas y verificaciones del backend
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.in
+python3 -m venv .venv && .venv/bin/pip install --require-hashes -r requirements-dev.txt
 set -a && source .env && set +a && export DB_HOST=localhost
 .venv/bin/pytest            # pruebas (incluye matriz de autorización por rol)
 .venv/bin/mypy src          # tipos estrictos
