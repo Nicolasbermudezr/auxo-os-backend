@@ -132,7 +132,17 @@ def test_state_machine_with_guards_and_estimate_snapshot(ctx) -> None:  # type: 
     assert req["estimated_hours"] == "12.00"
     # Con la estimación presentada las tareas no cambian.
     assert _task(pm, req).status_code == 422
-    req = _move(pm, req, "APPROVED").json()
+    # La aprobación exige nota, evidencia y otra persona distinta de quien estimó (PRICE_APPROVE exceptúa).
+    assert _move(pm, req, "APPROVED").status_code == 422
+    assert _move(pm, req, "APPROVED", "Correo del cliente").status_code == 422
+    picked = {"name": "Aceptación", "file_id": DOC_ID, "mime_type": "application/vnd.google-apps.document"}
+    assert pm.post(f"{R}/{req['id']}/evidence/google", picked, format="json").status_code == 201
+    forbidden = _move(pm, req, "APPROVED", "Correo del cliente")
+    assert forbidden.status_code == 422
+    assert "otra persona" in forbidden.json()["detail"]
+    req = pm.get(f"{R}/{req['id']}").json()
+    req = _move(ctx["ceo"], req, "APPROVED", "Correo del cliente").json()
+    assert req["status"] == "APPROVED"
     req = _move(pm, req, "IN_PROGRESS").json()
     # Trabajo adicional durante la ejecución: no altera lo presentado.
     req = _task(pm, req, "2", "Ajuste").json()
@@ -233,3 +243,33 @@ def test_edit_request_and_owner_must_have_access(ctx, make_user) -> None:  # typ
     bad = {**body, "owner_id": str(dev.id)}
     response = pm.put(f"{R}/{req['id']}", bad, format="json", HTTP_IF_MATCH=f'"{updated.json()["version"]}"')
     assert response.status_code == 422
+
+
+def test_other_person_without_price_approve_can_approve_with_evidence(ctx) -> None:  # type: ignore[no-untyped-def]
+    pm = ctx["pm"]
+    req = _create(pm, ctx["project"])
+    req = _move(pm, _move(pm, req, "ANALYSIS").json(), "ESTIMATING").json()
+    assert _task(pm, req, "8").status_code == 201
+    req = pm.get(f"{R}/{req['id']}").json()
+    req = _move(pm, req, "ESTIMATED").json()
+    picked = {"name": "Aceptación", "file_id": DOC_ID, "mime_type": "application/vnd.google-apps.document"}
+    assert pm.post(f"{R}/{req['id']}/evidence/google", picked, format="json").status_code == 201
+    req = pm.get(f"{R}/{req['id']}").json()
+    assert _move(ctx["cto"], req, "APPROVED", "Correo del cliente").json()["status"] == "APPROVED"
+
+
+def test_task_kind_and_hours_frozen_while_request_is_estimated(ctx) -> None:  # type: ignore[no-untyped-def]
+    pm = ctx["pm"]
+    req = _create(pm, ctx["project"])
+    req = _move(pm, _move(pm, req, "ANALYSIS").json(), "ESTIMATING").json()
+    req = _task(pm, req, "8").json()
+    task = req["tasks"][0]
+    url = f"/api/v1/tasks/{task['id']}"
+    patch = lambda body, version: pm.patch(url, body, format="json", HTTP_IF_MATCH=f'"{version}"')  # noqa: E731
+    assert patch({"estimated_hours": "9"}, 1).status_code == 200
+    req = pm.get(f"{R}/{req['id']}").json()
+    req = _move(pm, req, "ESTIMATED").json()
+    current = Task.objects.get(id=task["id"])
+    assert patch({"estimated_hours": "1"}, current.version).status_code == 422
+    assert patch({"kind": "BUG"}, current.version).status_code == 422
+    assert patch({"title": "Otro título"}, current.version).status_code == 200

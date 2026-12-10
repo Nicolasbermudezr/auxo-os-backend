@@ -58,7 +58,7 @@ def test_task_kind_and_estimate(setup) -> None:  # type: ignore[no-untyped-def]
     assert default["kind"] == "FEATURE"
     assert default["estimated_hours"] is None
 
-    response = setup["dev"].patch(
+    response = setup["ceo"].patch(
         f"/api/v1/tasks/{task['id']}",
         {"kind": "BUG", "estimated_hours": None},
         format="json",
@@ -82,7 +82,13 @@ def test_log_time_adds_up_on_board_and_is_audited(setup) -> None:  # type: ignor
     board = setup["dev"].get(f"/api/v1/projects/{setup['project']}/tasks").json()
     assert board["tasks"][0]["logged_hours"] == "5.50"
     logs = setup["dev"].get(f"/api/v1/tasks/{task['id']}/time-logs").json()
-    assert [entry["hours"] for entry in logs] == ["2.50", "3.00"]
+    # Quien no tiene TIMESHEET_VIEW_OTHERS ve solo sus horas; Dirección ve todas.
+    assert [entry["hours"] for entry in logs] == ["2.50"]
+    assert setup["other"].get(f"/api/v1/tasks/{task['id']}/time-logs").json()[0]["hours"] == "3.00"
+    assert [entry["hours"] for entry in setup["ceo"].get(f"/api/v1/tasks/{task['id']}/time-logs").json()] == [
+        "2.50",
+        "3.00",
+    ]
     assert AuditEvent.objects.filter(action="delivery.task.time_logged", entity_id=task["id"]).count() == 2
 
 
@@ -115,3 +121,20 @@ def test_only_author_or_c_level_deletes_log(setup) -> None:  # type: ignore[no-u
     assert setup["ceo"].delete(f"/api/v1/time-logs/{second}").status_code == 204
     assert not TaskTimeLog.objects.exists()
     assert AuditEvent.objects.filter(action="delivery.task.time_log_deleted").count() == 2
+
+
+def test_billable_fields_need_feature_edit_and_are_audited(setup) -> None:  # type: ignore[no-untyped-def]
+    task = _task(setup["dev"], setup["project"], kind="BUG", estimated_hours="2")
+    url = f"/api/v1/tasks/{task['id']}"
+    etag = f'"{task["version"]}"'
+    for body in ({"kind": "FEATURE"}, {"estimated_hours": "50"}):
+        assert setup["dev"].patch(url, body, format="json", HTTP_IF_MATCH=etag).status_code == 403
+    # Un valor sin cambio o un campo no facturable sigue permitido para el equipo.
+    assert (
+        setup["dev"].patch(url, {"kind": "BUG", "title": "Otro"}, format="json", HTTP_IF_MATCH=etag).status_code == 200
+    )
+    etag = f'"{task["version"] + 1}"'
+    response = setup["ceo"].patch(url, {"estimated_hours": "5"}, format="json", HTTP_IF_MATCH=etag)
+    assert response.status_code == 200, response.json()
+    event = AuditEvent.objects.filter(action="delivery.task.updated", entity_id=task["id"]).latest("occurred_at")
+    assert event.changes["before"] == {"estimated_hours": "2.00"}

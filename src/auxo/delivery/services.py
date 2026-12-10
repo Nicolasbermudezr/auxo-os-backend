@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -457,7 +458,18 @@ _TASK_EDITABLE = {
     "kind",
     "estimated_hours",
 }
+# Campos que alimentan el desglose de facturación: cambiarlos exige FEATURE_EDIT (PM, CTO, CEO).
+_TASK_BILLABLE_FIELDS = ("kind", "estimated_hours")
 MAX_TASKS_PER_PROJECT = 2000
+
+# Guardas de congelamiento registradas por otros módulos (p. ej. peticiones, que delivery no puede importar):
+# reciben la tarea y devuelven el motivo del bloqueo, o None si se puede editar.
+_billable_freeze_guards: list[Callable[[Task], str | None]] = []
+
+
+def register_billable_freeze_guard(guard: Callable[[Task], str | None]) -> None:
+    if guard not in _billable_freeze_guards:
+        _billable_freeze_guards.append(guard)
 
 
 def task_resource(task: Task) -> policy.Resource:
@@ -780,6 +792,16 @@ def update_task(
         project, task = _locked_task(grants, task_id)
         check_version(task.version, expected_version)
         _require_active_project(project)
+        before = {f: getattr(task, f) for f in _TASK_BILLABLE_FIELDS if f in changes}
+        before = {f: v for f, v in before.items() if v != changes[f]}
+        if before:
+            # Tipo y horas estimadas definen qué y cuánto se factura: solo quien edita funcionalidades.
+            if not policy.authorize(grants, Perm.FEATURE_EDIT, task_resource(task)):
+                raise Forbidden()
+            for guard in _billable_freeze_guards:
+                reason = guard(task)
+                if reason:
+                    raise DeliveryRuleViolation(reason)
         if "assignee_id" in changes:
             task.assignee = _assignee(project, changes["assignee_id"])
         if "feature_id" in changes:
@@ -796,7 +818,7 @@ def update_task(
             entity_type="task",
             entity_id=task.id,
             company_id=task.company_id,
-            changes=_jsonable(changes),
+            changes={**_jsonable(changes), **({"before": _jsonable(before)} if before else {})},
             ip=ip,
         )
         events.publish("delivery.task_updated", "task", task.id, {"fields": sorted(changes)})
@@ -867,9 +889,14 @@ def logged_hours(task_ids: list[UUID]) -> dict[UUID, Decimal]:
 
 def task_time_logs(*, actor: User, task_id: UUID) -> list[TaskTimeLog]:
     task = Task.objects.filter(id=task_id).first()
-    if task is None or not policy.authorize(policy.active_grants(actor.id), Perm.PROJECT_VIEW, task_resource(task)):
+    grants = policy.active_grants(actor.id)
+    if task is None or not policy.authorize(grants, Perm.PROJECT_VIEW, task_resource(task)):
         raise NotFound()
-    return list(TaskTimeLog.objects.filter(task=task).select_related("user").order_by("-work_date", "-created_at"))
+    logs = TaskTimeLog.objects.filter(task=task).select_related("user")
+    # Las horas y notas de otras personas son de quien tiene TIMESHEET_VIEW_OTHERS; el resto ve solo las suyas.
+    if not policy.authorize(grants, Perm.TIMESHEET_VIEW_OTHERS, task_resource(task)):
+        logs = logs.filter(user=actor)
+    return list(logs.order_by("-work_date", "-created_at"))
 
 
 def log_time(
