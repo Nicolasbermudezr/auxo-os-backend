@@ -13,6 +13,7 @@ from auxo.access import policy
 from auxo.audit import services as audit
 from auxo.backoffice.auth import AUTH_TIME_KEY, can_use_admin, client_ip
 from auxo.core.errors import ProblemError
+from auxo.core.throttling import allow_hit
 from auxo.identity import oidc, password_login
 from auxo.identity.models import LoginAttempt, User
 
@@ -47,6 +48,8 @@ def _finish_login(request: HttpRequest, user: User, method: str) -> HttpResponse
 
 @require_POST  # Protegido por CSRF: nadie puede iniciar el flujo desde otro sitio.
 def oidc_start(request: HttpRequest) -> HttpResponse:
+    if not allow_hit("admin_oidc_start", client_ip(request) or "?", limit=20, window=60):
+        return _to_login("rate_limited")  # Cada inicio inserta un LoginAttempt: se limita por IP.
     try:
         url = oidc.start_login(LoginAttempt.Purpose.ADMIN)
     except ProblemError:

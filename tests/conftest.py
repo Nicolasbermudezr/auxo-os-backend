@@ -96,3 +96,11 @@ def client_for() -> Callable[..., APIClient]:
         return client
 
     return _client
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache() -> None:
+    """Los contadores de límites de uso viven en la caché: cada prueba empieza de cero."""
+    from django.core.cache import cache
+
+    cache.clear()

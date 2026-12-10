@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.http import FileResponse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -28,6 +29,7 @@ from auxo.chat.serializers import (
 )
 from auxo.core import private_files as files
 from auxo.core.http import client_ip
+from auxo.core.throttling import ChatChangesThrottle, ChatSearchThrottle, UserThrottle, concurrency_slot
 from auxo.identity.authentication import request_user
 
 _CHAT = require(Perm.CHAT_USE, any_scope=True)
@@ -95,15 +97,26 @@ class ChangesView(APIView):
     """Cambios después de `after`, esperando hasta `wait` segundos si no hay nada (flujo en vivo de la web)."""
 
     permission_classes = [_CHAT]
+    throttle_classes = [UserThrottle, ChatChangesThrottle]
 
     def get(self, request: Request) -> Response:
+        actor = request_user(request)
         after = _int_param(request, "after", 0) or 0
         wait = min(_int_param(request, "wait", 0) or 0, services.MAX_WAIT_SECONDS)
-        return Response(services.changes(actor=request_user(request), after=after, wait=wait))
+        # Cada espera ocupa una conexión PostgreSQL: con demasiadas simultáneas se responde ya, sin esperar
+        # (el cliente simplemente vuelve a consultar).
+        with concurrency_slot(
+            "chat_changes",
+            str(actor.id),
+            limit=settings.AUXO_CHAT_MAX_CONCURRENT_POLLS,
+            ttl=services.MAX_WAIT_SECONDS + 10,
+        ) as has_slot:
+            return Response(services.changes(actor=actor, after=after, wait=wait if has_slot else 0))
 
 
 class SearchView(APIView):
     permission_classes = [_CHAT]
+    throttle_classes = [UserThrottle, ChatSearchThrottle]
 
     def get(self, request: Request) -> Response:
         return Response(services.search(actor=request_user(request), query=request.query_params.get("q", "")))
