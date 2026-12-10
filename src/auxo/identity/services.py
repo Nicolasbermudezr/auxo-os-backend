@@ -6,6 +6,8 @@ from uuid import UUID
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework import status
 
 from auxo.access import policy
@@ -75,6 +77,7 @@ def change_status(*, actor: User, user_id: UUID, new_status: str, reason: str, i
             other_ceos = (
                 RoleAssignment.objects.select_for_update()
                 .filter(role=Role.CEO, revoked_at__isnull=True, user__status=User.Status.ACTIVE)
+                .filter(Q(valid_until__isnull=True) | Q(valid_until__gt=timezone.now()))
                 .exclude(user=user)
             )
             if not other_ceos.exists():

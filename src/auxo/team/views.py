@@ -19,14 +19,13 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from auxo.access.permissions import IsAuthenticatedActive, grants_for, require
+from auxo.access.permissions import IsAuthenticatedActive, grants_for, has_recent_auth, require
 from auxo.access.roles import Perm
 from auxo.core import private_files as files
 from auxo.core.concurrency import etag, expected_version
-from auxo.core.errors import NotFound, ReauthenticationRequired
+from auxo.core.errors import NotFound
 from auxo.core.http import client_ip
-from auxo.identity.authentication import request_token, request_user
-from auxo.identity.tokens import is_recent_auth
+from auxo.identity.authentication import request_user
 from auxo.team import finance, services
 from auxo.team.models import Allocation
 from auxo.team.serializers import (
@@ -44,12 +43,8 @@ from auxo.team.serializers import (
 )
 
 _TEAM = require(Perm.TEAM_MANAGE)
-
-
-def _require_recent_auth(request: Request) -> None:
-    """Asignar y terminar asignaciones otorga o revoca roles: exige inicio de sesión reciente, como los roles."""
-    if not is_recent_auth(request_token(request).payload):
-        raise ReauthenticationRequired()
+# Asignar y terminar asignaciones otorga o revoca roles: exige inicio de sesión reciente, como los roles.
+_TEAM_RECENT = require(Perm.TEAM_MANAGE, recent_auth=True)
 
 
 def _allocation_response(request: Request, allocation: Allocation, http_status: int = status.HTTP_200_OK) -> Response:
@@ -170,7 +165,8 @@ class MyPhotoView(APIView):
 class AllocationsView(APIView):
     """GET `?project=<id>`: equipo asignado al proyecto. POST: asignar una persona a un proyecto."""
 
-    permission_classes = [_TEAM]
+    def get_permissions(self):  # type: ignore[no-untyped-def]
+        return [(_TEAM_RECENT if self.request.method == "POST" else _TEAM)()]
 
     def get(self, request: Request) -> Response:
         raw = request.query_params.get("project", "")
@@ -181,7 +177,6 @@ class AllocationsView(APIView):
         return Response(services.project_team(grants_for(request), project_id))
 
     def post(self, request: Request) -> Response:
-        _require_recent_auth(request)
         data = AllocationIn(data=request.data)
         data.is_valid(raise_exception=True)
         v = data.validated_data
@@ -216,6 +211,7 @@ class AllocationDetailView(APIView):
             grants=grants_for(request),
             allocation_id=allocation_id,
             expected_version=expected_version(request),
+            recent_auth=has_recent_auth(request),
             monthly_hours=v["monthly_hours"],
             end_date=v["end_date"],
             hourly_cost_override=v["hourly_cost_override"],
@@ -229,10 +225,9 @@ class AllocationDetailView(APIView):
 
 
 class AllocationEndView(APIView):
-    permission_classes = [_TEAM]
+    permission_classes = [_TEAM_RECENT]
 
     def post(self, request: Request, allocation_id: UUID) -> Response:
-        _require_recent_auth(request)
         data = AllocationEndIn(data=request.data)
         data.is_valid(raise_exception=True)
         allocation = services.end_allocation(

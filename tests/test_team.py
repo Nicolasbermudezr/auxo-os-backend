@@ -340,3 +340,48 @@ def test_stale_version_is_rejected(api, make_user, project) -> None:  # type: ig
     allocation = _allocate(api, make_user(), project).json()
     response = api.post(f"/api/v1/team/allocations/{allocation['id']}/end", {}, format="json", HTTP_IF_MATCH='"99"')
     assert response.status_code == 412
+
+
+def _patch_allocation(client, allocation: dict[str, Any], **extra: Any):  # type: ignore[no-untyped-def]
+    body = {
+        "monthly_hours": "80",
+        "end_date": None,
+        "hourly_cost_override": None,
+        "override_currency": "",
+        "notes": "",
+        **extra,
+    }
+    return client.patch(
+        f"/api/v1/team/allocations/{allocation['id']}",
+        body,
+        format="json",
+        HTTP_IF_MATCH=f'"{allocation["version"]}"',
+    )
+
+
+def test_changing_allocation_validity_requires_recent_auth(api, ceo, make_user, client_for, project) -> None:  # type: ignore[no-untyped-def]
+    person = make_user()
+    allocation = _allocate(api, person, project).json()
+    end = (timezone.localdate() + timedelta(days=30)).isoformat()
+    stale = client_for(ceo, auth_age=timedelta(minutes=30))
+
+    response = _patch_allocation(stale, allocation, end_date=end)
+    assert response.status_code == 401
+    assert response.json()["type"].endswith("/reauthentication-required")
+    assert RoleAssignment.objects.get(user=person, revoked_at__isnull=True).valid_until is None
+
+    # Editar solo horas o notas no toca la vigencia del rol: no exige sesión reciente.
+    assert _patch_allocation(stale, allocation, notes="ajuste").status_code == 200
+
+    fresh = _patch_allocation(api, allocation | {"version": allocation["version"] + 1}, end_date=end)
+    assert fresh.status_code == 200, fresh.json()
+    event = AuditEvent.objects.filter(action="team.allocation.updated").order_by("-occurred_at").first()
+    assert event is not None
+    assert event.changes["before"]["role_valid_until"] is None
+    assert event.changes["after"]["role_valid_until"] is not None
+
+
+def test_nobody_edits_their_own_allocation(api, ceo, client_for, project) -> None:  # type: ignore[no-untyped-def]
+    allocation = _allocate(api, ceo, project).json()
+    assert _patch_allocation(api, allocation, notes="mía").status_code == 403
+    assert Allocation.objects.get(id=allocation["id"]).notes == ""

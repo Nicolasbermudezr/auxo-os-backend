@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from django.conf import settings
 
-_MAX_LIFETIME_SECONDS = 600
+_MAX_LIFETIME_SECONDS = 120
 
 
 @lru_cache(maxsize=4)

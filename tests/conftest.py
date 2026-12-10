@@ -28,7 +28,7 @@ _SERVICE_PUBLIC_PEM = (
 
 def service_assertion(**overrides: Any) -> str:
     now = int(time.time())
-    claims = {"iss": "auxo-web", "aud": "auxo-api", "iat": now, "exp": now + 300, **overrides}
+    claims = {"iss": "auxo-web", "aud": "auxo-api", "iat": now, "exp": now + 60, **overrides}
     return jwt.encode(claims, _SERVICE_KEY, algorithm="ES256")
 
 
