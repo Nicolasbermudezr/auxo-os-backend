@@ -17,9 +17,15 @@ from auxo.core.throttling import allow_hit
 from auxo.identity import oidc, password_login
 from auxo.identity.models import LoginAttempt, User
 
+BINDING_COOKIE = "auxo_admin_oidc_binding"
+BINDING_COOKIE_PATH = "/admin/"
+BINDING_MAX_AGE = 600
+
 
 def _to_login(error: str) -> HttpResponseRedirect:
-    return HttpResponseRedirect(f"{reverse('admin:login')}?error={error}")
+    response = HttpResponseRedirect(f"{reverse('admin:login')}?error={error}")
+    response.delete_cookie(BINDING_COOKIE, path=BINDING_COOKIE_PATH, samesite="Lax")
+    return response
 
 
 def _finish_login(request: HttpRequest, user: User, method: str) -> HttpResponse:
@@ -51,10 +57,21 @@ def oidc_start(request: HttpRequest) -> HttpResponse:
     if not allow_hit("admin_oidc_start", client_ip(request) or "?", limit=20, window=60):
         return _to_login("rate_limited")  # Cada inicio inserta un LoginAttempt: se limita por IP.
     try:
-        url = oidc.start_login(LoginAttempt.Purpose.ADMIN)
+        started = oidc.start_login(LoginAttempt.Purpose.ADMIN)
     except ProblemError:
         return _to_login("not_configured")
-    return HttpResponseRedirect(url)
+    response = HttpResponseRedirect(started.authorization_url)
+    # Vincula el intento a este navegador: el callback exige esta cookie (evita login CSRF).
+    response.set_cookie(
+        BINDING_COOKIE,
+        started.binding,
+        max_age=BINDING_MAX_AGE,
+        path=BINDING_COOKIE_PATH,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=True,
+        samesite="Lax",
+    )
+    return response
 
 
 @require_GET
@@ -63,11 +80,14 @@ def oidc_callback(request: HttpRequest) -> HttpResponse:
     state = request.GET.get("state", "")
     if not code or not state or len(code) > 2048 or len(state) > 256:
         return _to_login("failed")
+    binding = request.COOKIES.get(BINDING_COOKIE)
     try:
-        user = oidc.complete_admin_login(code=code, state=state, ip=client_ip(request))
+        user = oidc.complete_admin_login(code=code, state=state, binding=binding, ip=client_ip(request))
     except ProblemError:
         return _to_login("failed")
-    return _finish_login(request, user, "google")
+    response = _finish_login(request, user, "google")
+    response.delete_cookie(BINDING_COOKIE, path=BINDING_COOKIE_PATH, samesite="Lax")
+    return response
 
 
 @require_POST  # Protegido por CSRF.

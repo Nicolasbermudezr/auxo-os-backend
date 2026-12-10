@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import secrets
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,6 +27,9 @@ from auxo.identity import tokens
 from auxo.identity.models import ExternalIdentity, LoginAttempt, User
 
 PROVIDER = "google"
+BINDING_MAX_LENGTH = 128
+# Holgura entre relojes (Google y este servidor) al comparar el `auth_time` del ID token.
+AUTH_TIME_SKEW = timedelta(seconds=30)
 _jwks_client: jwt.PyJWKClient | None = None
 
 
@@ -68,15 +72,26 @@ def _redirect_uri(cfg: dict[str, Any], purpose: str) -> str:
     return uri
 
 
-def start_login(purpose: str = LoginAttempt.Purpose.APP) -> str:
+@dataclass(frozen=True)
+class StartedLogin:
+    authorization_url: str
+    # Secreto de un solo uso que el navegador que inició el login debe devolver en el callback.
+    # Solo se guarda su hash; quien reciba el enlace de Google de otra persona no lo tiene.
+    binding: str
+
+
+def start_login(purpose: str = LoginAttempt.Purpose.APP, *, reauth: bool = False) -> StartedLogin:
     cfg = _cfg()
     redirect_uri = _redirect_uri(cfg, purpose)
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
+    binding = secrets.token_urlsafe(32)
     LoginAttempt.objects.create(
         purpose=purpose,
         state_hash=_sha256(state),
+        binding_hash=_sha256(binding),
+        reauth=reauth,
         nonce=nonce,
         code_verifier=verifier,
         expires_at=timezone.now() + cfg["LOGIN_ATTEMPT_TTL"],
@@ -92,15 +107,22 @@ def start_login(purpose: str = LoginAttempt.Purpose.APP) -> str:
         "code_challenge_method": "S256",
         "prompt": "select_account",
     }
+    if reauth:
+        # Reautenticación real: obliga a Google a pedir credenciales de nuevo y a informar `auth_time`.
+        params["prompt"] = "login"
+        params["max_age"] = "0"
     if len(cfg["ALLOWED_DOMAINS"]) == 1:
         params["hd"] = cfg["ALLOWED_DOMAINS"][0]  # Solo pista de UX; el dominio se valida en el servidor.
-    return f"{cfg['AUTHORIZATION_ENDPOINT']}?{urlencode(params)}"
+    return StartedLogin(f"{cfg['AUTHORIZATION_ENDPOINT']}?{urlencode(params)}", binding)
 
 
-def consume_attempt(state: str, purpose: str) -> LoginAttempt:
+def consume_attempt(state: str, purpose: str, binding: str | None = None) -> LoginAttempt:
     """Marca el intento como usado en su propia transacción: un `state` nunca se reutiliza.
 
-    Un intento iniciado para la plataforma no sirve para el admin y viceversa.
+    Un intento iniciado para la plataforma no sirve para el admin y viceversa. En los flujos de Google el
+    `binding` es obligatorio y debe coincidir: así el callback solo lo completa el navegador que inició el
+    login (evita el login CSRF con un enlace `code`/`state` ajeno). Faltante o distinto, el intento igual
+    queda consumido.
     """
     with transaction.atomic():
         attempt = LoginAttempt.objects.select_for_update().filter(state_hash=_sha256(state)).first()
@@ -112,6 +134,13 @@ def consume_attempt(state: str, purpose: str) -> LoginAttempt:
         attempt.save(update_fields=["consumed_at", "updated_at"])
     if attempt.purpose != purpose:
         raise LoginFailed("purpose_mismatch")
+    # Los flujos de Google (plataforma y admin) siempre exigen el vínculo; un intento sin hash (anterior al
+    # despliegue) se rechaza en lugar de saltarse la comparación. Solo el enlace de desarrollo local no lo usa.
+    if purpose != LoginAttempt.Purpose.ADMIN_DEV:
+        if not binding or len(binding) > BINDING_MAX_LENGTH:
+            raise LoginFailed("binding_missing")
+        if not attempt.binding_hash or not hmac.compare_digest(_sha256(binding), attempt.binding_hash):
+            raise LoginFailed("binding_mismatch")
     if attempt.expires_at <= attempt.consumed_at:
         raise LoginFailed("state_expired")
     return attempt
@@ -153,7 +182,9 @@ def _signing_key(cfg: dict[str, Any], id_token: str) -> Any:
         raise LoginFailed("jwks_unavailable") from exc
 
 
-def verify_id_token(id_token: str, expected_nonce: str, *, key: Any = None) -> dict[str, Any]:
+def verify_id_token(
+    id_token: str, expected_nonce: str, *, key: Any = None, require_auth_time: bool = False
+) -> dict[str, Any]:
     cfg = _cfg()
     try:
         claims: dict[str, Any] = jwt.decode(
@@ -163,7 +194,7 @@ def verify_id_token(id_token: str, expected_nonce: str, *, key: Any = None) -> d
             audience=cfg["CLIENT_ID"],
             issuer=cfg["ISSUERS"],
             leeway=30,
-            options={"require": ["exp", "iat", "iss", "aud", "sub"]},
+            options={"require": ["exp", "iat", "iss", "aud", "sub", *(["auth_time"] if require_auth_time else [])]},
         )
     except jwt.PyJWTError as exc:
         raise LoginFailed("id_token_invalid") from exc
@@ -174,6 +205,17 @@ def verify_id_token(id_token: str, expected_nonce: str, *, key: Any = None) -> d
     if claims.get("hd") not in cfg["ALLOWED_DOMAINS"]:
         raise LoginFailed("domain_not_allowed")
     return claims
+
+
+def _token_auth_time(claims: dict[str, Any], attempt: LoginAttempt) -> datetime:
+    """`auth_time` del ID token de una reautenticación: debe ser posterior al inicio del intento."""
+    raw = claims.get("auth_time")
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise LoginFailed("auth_time_missing")
+    auth_time = datetime.fromtimestamp(raw, tz=UTC)
+    if auth_time < attempt.created_at - AUTH_TIME_SKEW or auth_time > timezone.now() + AUTH_TIME_SKEW:
+        raise LoginFailed("auth_time_stale")
+    return auth_time
 
 
 def _resolve_user(claims: dict[str, Any]) -> User:
@@ -206,14 +248,14 @@ class LoginResult:
     user: User
 
 
-def complete_admin_login(*, code: str, state: str, ip: str | None = None) -> User:
+def complete_admin_login(*, code: str, state: str, binding: str | None, ip: str | None = None) -> User:
     """Valida el login de Google para el admin. No crea sesión de plataforma (el admin usa la suya).
 
     La comprobación de rol (CEO/CTO) la hace auxo.backoffice, que es quien conoce esa regla.
     """
     cfg = _cfg()
     try:
-        attempt = consume_attempt(state, LoginAttempt.Purpose.ADMIN)
+        attempt = consume_attempt(state, LoginAttempt.Purpose.ADMIN, binding)
         id_token = _exchange_code(cfg, code, attempt.code_verifier, _redirect_uri(cfg, LoginAttempt.Purpose.ADMIN))
         claims = verify_id_token(id_token, attempt.nonce)
         with transaction.atomic():
@@ -224,15 +266,18 @@ def complete_admin_login(*, code: str, state: str, ip: str | None = None) -> Use
     return user
 
 
-def complete_login(*, code: str, state: str, user_agent: str = "", ip: str | None = None) -> LoginResult:
+def complete_login(
+    *, code: str, state: str, binding: str | None, user_agent: str = "", ip: str | None = None
+) -> LoginResult:
     cfg = _cfg()
     try:
-        attempt = consume_attempt(state, LoginAttempt.Purpose.APP)
+        attempt = consume_attempt(state, LoginAttempt.Purpose.APP, binding)
         id_token = _exchange_code(cfg, code, attempt.code_verifier, _redirect_uri(cfg, LoginAttempt.Purpose.APP))
-        claims = verify_id_token(id_token, attempt.nonce)
+        claims = verify_id_token(id_token, attempt.nonce, require_auth_time=attempt.reauth)
+        auth_time = _token_auth_time(claims, attempt) if attempt.reauth else timezone.now()
         with transaction.atomic():
             user = _resolve_user(claims)
-            pair = tokens.issue_for_login(user, auth_time=timezone.now())
+            pair = tokens.issue_for_login(user, auth_time=auth_time)
             audit.record(
                 "identity.login.succeeded",
                 actor_id=user.id,
