@@ -14,6 +14,7 @@ from auxo.access.permissions import IsAuthenticatedActive, grants_for, require
 from auxo.access.roles import Perm
 from auxo.audit import services as audit
 from auxo.core.http import client_ip, user_agent
+from auxo.core.throttling import OidcStartThrottle
 from auxo.identity import oidc, password_login, services, tokens
 from auxo.identity.authentication import request_token, request_user
 from auxo.identity.models import User
@@ -41,6 +42,7 @@ def token_pair_out(pair: tokens.TokenPair) -> dict[str, str]:
 class OidcStartView(APIView):
     # Sin sesión de usuario, pero la autenticación de servicio (solo `web`) sigue siendo obligatoria.
     permission_classes = [AllowAny]
+    throttle_classes = [OidcStartThrottle]  # Cada llamada inserta un LoginAttempt: se limita por IP.
 
     def post(self, request: Request) -> Response:
         return Response({"authorization_url": oidc.start_login()})

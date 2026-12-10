@@ -15,6 +15,8 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
+from auxo.core.config_checks import require_brex_webhook_secret
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -188,7 +190,19 @@ REST_FRAMEWORK = {
     "UNAUTHENTICATED_USER": None,
     "DEFAULT_PAGINATION_CLASS": "auxo.core.pagination.DefaultCursorPagination",
     "PAGE_SIZE": 50,
+    # Límites por usuario autenticado (la API solo ve la IP del BFF). Las vistas sin sesión y las del chat en vivo
+    # declaran sus propias clases. Los contadores viven en `CACHES`: en producción debe ser una caché compartida.
+    "DEFAULT_THROTTLE_CLASSES": ["auxo.core.throttling.UserThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "user": "1200/min",
+        "chat_changes": "40/min",
+        "chat_search": "30/min",
+        "oidc_start": "20/min",
+        "brex_webhook": "120/min",
+    },
 }
+# Long-polls del chat simultáneos por usuario: cada uno ocupa una conexión PostgreSQL hasta 25 s.
+AUXO_CHAT_MAX_CONCURRENT_POLLS = 3
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "AUXO OS API",
@@ -327,9 +341,9 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, str, type]] = {
 }
 
 # --- Brex (gastos de proveedores). Credenciales SOLO del backend (.env.brex / gestor de secretos).
-# Sin BREX_API_TOKEN la integración queda apagada (503 «Brex no configurado»). El secreto del webhook es opcional:
-# sin él se pide a Brex con el token (GET /v1/webhooks/secrets). Durante una rotación pueden ir dos, separados por
-# espacio. Ver .env.brex.example.
+# Sin BREX_API_TOKEN la integración queda apagada (503 «Brex no configurado»). El secreto del webhook es obligatorio en
+# staging/producción si Brex está activo; en local sin él se pide a Brex con el token (GET /v1/webhooks/secrets).
+# Durante una rotación pueden ir dos, separados por espacio. Ver .env.brex.example.
 AUXO_BREX: dict[str, Any] = {
     "API_TOKEN": env("BREX_API_TOKEN"),
     "WEBHOOK_SECRETS": [s for s in env("BREX_WEBHOOK_SECRET").replace(",", " ").split() if s],
@@ -337,7 +351,12 @@ AUXO_BREX: dict[str, Any] = {
     "HTTP_TIMEOUT": (5, 30),  # (conexión, lectura) en segundos
     # Antigüedad máxima del `Webhook-Timestamp` (evita reenvíos de un mensaje capturado).
     "WEBHOOK_TOLERANCE_SECONDS": 300,
+    # Mínimo entre dos consultas a Brex de los secretos por firma inválida (evita salidas de red por spam).
+    "SECRETS_REFRESH_COOLDOWN_SECONDS": 60,
 }
+require_brex_webhook_secret(
+    environment=ENVIRONMENT, api_token=AUXO_BREX["API_TOKEN"], webhook_secrets=AUXO_BREX["WEBHOOK_SECRETS"]
+)
 
 # --- Google Drive (Documentación de proyectos). Credenciales SOLO del backend (.env.google / gestor de secretos).
 # Cada persona autoriza su propia cuenta de Google Workspace con el permiso mínimo `drive.file`: AUXO solo ve

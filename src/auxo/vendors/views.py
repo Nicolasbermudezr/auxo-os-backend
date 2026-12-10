@@ -18,6 +18,7 @@ from auxo.access.permissions import require
 from auxo.access.roles import Perm
 from auxo.core.concurrency import etag, expected_version
 from auxo.core.http import client_ip
+from auxo.core.throttling import BrexWebhookThrottle
 from auxo.identity.authentication import request_user
 from auxo.vendors import services
 from auxo.vendors.serializers import SyncIn, VendorIn, WebhookIn
@@ -83,6 +84,7 @@ class BrexWebhookView(APIView):
     """Brex → web (/webhooks/brex) → aquí. 200 si se guardó o ya se había recibido; 401 si la firma no vale."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [BrexWebhookThrottle]
 
     def post(self, request: Request) -> Response:
         data = WebhookIn(data=request.data)
