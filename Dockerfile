@@ -23,4 +23,6 @@ ENV AUXO_EVIDENCE_ROOT=/data/evidence
 USER 10001
 EXPOSE 8000
 # Modo por defecto: api. El worker usa el mismo artefacto con otro comando (Fase 5).
-CMD ["gunicorn", "auxo.config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-"]
+# El log de acceso registra la ruta sin query string (%(U)s y no %(r)s): el callback OIDC del admin lleva `code`
+# y `state` en la query, y no deben quedar en los logs.
+CMD ["gunicorn", "auxo.config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--access-logformat", "%(h)s %(t)s \"%(m)s %(U)s %(H)s\" %(s)s %(b)s %(M)sms"]
