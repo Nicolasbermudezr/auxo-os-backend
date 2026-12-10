@@ -21,6 +21,11 @@ class StrictSerializer(serializers.Serializer[Any]):
 class OidcCallbackIn(StrictSerializer):
     code = serializers.CharField(max_length=2048)
     state = serializers.CharField(max_length=256)
+    binding = serializers.CharField(max_length=128)
+
+
+class OidcStartIn(StrictSerializer):
+    reauth = serializers.BooleanField(required=False, default=False)
 
 
 class RefreshIn(StrictSerializer):

@@ -199,7 +199,9 @@ def test_app_login_state_cannot_be_used_for_admin(ceo) -> None:  # type: ignore[
     assert AuditEvent.objects.filter(action="identity.admin_login.failed").exists()
 
 
-def _google_admin_login(monkeypatch: pytest.MonkeyPatch, user: User) -> tuple[HttpClient, Any]:
+def _google_admin_login(
+    monkeypatch: pytest.MonkeyPatch, user: User, *, drop_binding: bool = False, binding: str | None = None
+) -> tuple[HttpClient, Any]:
     import time
     from urllib.parse import parse_qs, urlparse
 
@@ -218,6 +220,14 @@ def _google_admin_login(monkeypatch: pytest.MonkeyPatch, user: User) -> tuple[Ht
     start = client.post("/admin/oidc/start")
     query = parse_qs(urlparse(start["Location"]).query)
     assert query["redirect_uri"] == ["http://localhost:8000/admin/oidc/callback"]
+    cookie = start.cookies["auxo_admin_oidc_binding"]
+    assert cookie["httponly"]
+    assert cookie["samesite"] == "Lax"
+    assert cookie["path"] == "/admin/"
+    if drop_binding:
+        del client.cookies["auxo_admin_oidc_binding"]
+    elif binding is not None:
+        client.cookies["auxo_admin_oidc_binding"] = binding
     now = int(time.time())
     id_token = jwt.encode(
         {
@@ -245,6 +255,29 @@ def test_google_login_ceo_enters_admin(monkeypatch, ceo) -> None:  # type: ignor
     assert callback["Location"] == "/admin/"
     assert client.get("/admin/").status_code == 200
     assert AuditEvent.objects.filter(action="identity.admin_login.succeeded", actor_id=ceo.id).exists()
+
+
+def test_admin_login_callback_without_binding_cookie_fails(monkeypatch, ceo) -> None:  # type: ignore[no-untyped-def]
+    client, callback = _google_admin_login(monkeypatch, ceo, drop_binding=True)
+    assert "error=failed" in callback["Location"]
+    assert client.get("/admin/").status_code == 302
+    assert AuditEvent.objects.filter(
+        action="identity.admin_login.failed", changes={"reason": "binding_missing"}
+    ).exists()
+
+
+def test_admin_login_callback_with_foreign_binding_fails(monkeypatch, ceo) -> None:  # type: ignore[no-untyped-def]
+    client, callback = _google_admin_login(monkeypatch, ceo, binding="cookie-de-otro-navegador")
+    assert "error=failed" in callback["Location"]
+    assert client.get("/admin/").status_code == 302
+    assert AuditEvent.objects.filter(
+        action="identity.admin_login.failed", changes={"reason": "binding_mismatch"}
+    ).exists()
+
+
+def test_admin_login_success_clears_binding_cookie(monkeypatch, ceo) -> None:  # type: ignore[no-untyped-def]
+    _, callback = _google_admin_login(monkeypatch, ceo)
+    assert callback.cookies["auxo_admin_oidc_binding"].value == ""
 
 
 def test_google_login_developer_is_denied(monkeypatch, make_user) -> None:  # type: ignore[no-untyped-def]

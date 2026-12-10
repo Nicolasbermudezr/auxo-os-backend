@@ -19,6 +19,7 @@ from auxo.identity.authentication import request_token, request_user
 from auxo.identity.models import User
 from auxo.identity.serializers import (
     OidcCallbackIn,
+    OidcStartIn,
     PasswordLoginIn,
     RefreshIn,
     UserInviteIn,
@@ -43,7 +44,10 @@ class OidcStartView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
-        return Response({"authorization_url": oidc.start_login()})
+        data = OidcStartIn(data=request.data)
+        data.is_valid(raise_exception=True)
+        started = oidc.start_login(reauth=data.validated_data["reauth"])
+        return Response({"authorization_url": started.authorization_url, "binding": started.binding})
 
 
 class OidcCallbackView(APIView):
@@ -55,6 +59,7 @@ class OidcCallbackView(APIView):
         result = oidc.complete_login(
             code=data.validated_data["code"],
             state=data.validated_data["state"],
+            binding=data.validated_data["binding"],
             user_agent=user_agent(request),
             ip=client_ip(request),
         )
