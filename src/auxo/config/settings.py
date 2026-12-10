@@ -25,17 +25,37 @@ def env(name: str, default: str | None = None, *, required: bool = False) -> str
     return value or ""
 
 
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
 def env_bool(name: str, default: bool = False) -> bool:
-    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+    """Booleano estricto: un valor no reconocido (p. ej. "ture") detiene el arranque en lugar de leerse como False."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ImproperlyConfigured(f"{name} debe ser uno de {sorted(_TRUE | _FALSE)}; se recibió {raw!r}")
 
 
 def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
-ENVIRONMENT = env("AUXO_ENV", "production")  # local | test | staging | production
+# Conjunto cerrado: un valor mal escrito ("prod", "Production", "stage") detiene el arranque. Antes se aceptaba
+# cualquier texto y las guardas de staging/producción, escritas como lista negra, quedaban desactivadas.
+ENVIRONMENTS = frozenset({"local", "test", "staging", "production"})
+ENVIRONMENT = env("AUXO_ENV", "production")
+if ENVIRONMENT not in ENVIRONMENTS:
+    raise ImproperlyConfigured(f"AUXO_ENV debe ser uno de {sorted(ENVIRONMENTS)}; se recibió {ENVIRONMENT!r}")
+# Lista blanca: todo lo que no sea desarrollo local o pruebas recibe las protecciones de un despliegue real.
+IS_DEPLOYED = ENVIRONMENT not in {"local", "test"}
 DEBUG = env_bool("DJANGO_DEBUG", False)
-if DEBUG and ENVIRONMENT in {"staging", "production"}:
+if DEBUG and IS_DEPLOYED:
     raise ImproperlyConfigured("DEBUG no puede activarse en staging ni en producción")
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
@@ -108,7 +128,7 @@ TEMPLATES: list[dict[str, Any]] = [
 ]
 
 # --- Admin (backoffice): sesión propia, limitada a /admin/, 8 h máximo y cerrada al cerrar el navegador.
-_SECURE_COOKIES = ENVIRONMENT not in {"local", "test"}
+_SECURE_COOKIES = IS_DEPLOYED
 SESSION_COOKIE_NAME = "auxo_admin_session"
 SESSION_COOKIE_PATH = "/admin/"
 SESSION_COOKIE_HTTPONLY = True
@@ -160,7 +180,7 @@ DATABASES: dict[str, dict[str, Any]] = {
     }
 }
 
-if ENVIRONMENT in {"staging", "production"} and DATABASES["default"]["OPTIONS"]["sslmode"] != "verify-full":
+if IS_DEPLOYED and DATABASES["default"]["OPTIONS"]["sslmode"] != "verify-full":
     raise ImproperlyConfigured("En staging y producción la conexión a PostgreSQL exige sslmode=verify-full")
 
 LANGUAGE_CODE = "es"
@@ -199,7 +219,7 @@ SPECTACULAR_SETTINGS = {
 # --- TEMPORAL: login con correo y contraseña (solo local mientras no hay credenciales de Google; ADR-014).
 # Desactivado por defecto. La api se niega a arrancar si se activa fuera de local/test.
 AUXO_PASSWORD_LOGIN = env_bool("AUXO_PASSWORD_LOGIN", False)
-if AUXO_PASSWORD_LOGIN and ENVIRONMENT not in {"local", "test"}:
+if AUXO_PASSWORD_LOGIN and IS_DEPLOYED:
     raise ImproperlyConfigured("AUXO_PASSWORD_LOGIN solo puede activarse en desarrollo local")
 AUXO_PASSWORD_LOCKOUT = {"MAX_FAILURES": 5, "WINDOW_SECONDS": 15 * 60}
 AUTH_PASSWORD_VALIDATORS = [
