@@ -151,7 +151,8 @@ class UserListCreateView(ListAPIView[User]):
 
 
 class UserStatusView(APIView):
-    permission_classes = [require(Perm.USER_MANAGE)]
+    # Suspender o desactivar cuentas es una acción sensible: exige inicio de sesión reciente.
+    permission_classes = [require(Perm.USER_MANAGE, recent_auth=True)]
 
     def post(self, request: Request, user_id: UUID) -> Response:
         data = UserStatusIn(data=request.data)

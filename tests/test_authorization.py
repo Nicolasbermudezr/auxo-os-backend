@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from django.utils import timezone
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
 from auxo.access.models import RoleAssignment
 from auxo.access.roles import Role, ScopeType
@@ -164,3 +166,49 @@ def test_platform_admin_cannot_suspend_privileged_users(make_user, client_for) -
     )
     assert response.status_code == 403
     assert User.objects.get(id=cto.id).status == User.Status.ACTIVE
+
+
+# --- Reautenticación, sesiones y regla del último CEO
+def test_status_change_requires_recent_authentication(make_user, client_for) -> None:  # type: ignore[no-untyped-def]
+    ceo, dev = make_user(Role.CEO), make_user(Role.DEVELOPER)
+    body = {"status": "SUSPENDED", "reason": "Fin de contrato"}
+    response = client_for(ceo, auth_age=timedelta(minutes=30)).post(
+        f"/api/v1/users/{dev.id}/status", body, format="json"
+    )
+    assert response.status_code == 401
+    assert response.json()["type"].endswith("/reauthentication-required")
+    assert User.objects.get(id=dev.id).status == User.Status.ACTIVE
+    # Sin permiso se responde 403, no se invita a reautenticarse.
+    other = make_user(Role.DEVELOPER)
+    stale = client_for(other, auth_age=timedelta(minutes=30))
+    assert stale.post(f"/api/v1/users/{dev.id}/status", body, format="json").status_code == 403
+
+
+def test_granting_privileged_role_revokes_target_sessions(make_user, client_for) -> None:  # type: ignore[no-untyped-def]
+    ceo, target = make_user(Role.CEO), make_user(Role.DEVELOPER)
+    client_for(target)
+    assert OutstandingToken.objects.filter(user=target).exists()
+    assert _grant(client_for(ceo), target.id, "CTO").status_code == 201
+    assert not OutstandingToken.objects.filter(user=target).exists()
+    event = AuditEvent.objects.get(action="access.role.granted", entity_id=str(target.id))
+    assert event.changes["sessions_revoked"] == 1
+
+
+def test_granting_regular_role_keeps_target_sessions(make_user, client_for, companies) -> None:  # type: ignore[no-untyped-def]
+    ceo, target = make_user(Role.CEO), make_user(Role.DEVELOPER)
+    client_for(target)
+    assert _grant(client_for(ceo), target.id, "QA", "COMPANY", str(companies["llc"].id)).status_code == 201
+    assert OutstandingToken.objects.filter(user=target).exists()
+
+
+def test_ceo_role_cannot_have_expiry(make_user, client_for) -> None:  # type: ignore[no-untyped-def]
+    ceo, target = make_user(Role.CEO), make_user()
+    payload = {
+        "role": "CEO",
+        "scope_type": "GLOBAL",
+        "scope_id": None,
+        "valid_until": (timezone.now() + timedelta(days=30)).isoformat(),
+    }
+    response = client_for(ceo).post(f"/api/v1/users/{target.id}/role-assignments", payload, format="json")
+    assert response.status_code == 403
+    assert not RoleAssignment.objects.filter(user=target).exists()
