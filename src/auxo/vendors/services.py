@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -23,6 +24,7 @@ from auxo.audit import services as audit
 from auxo.audit.models import AuditEvent
 from auxo.core.concurrency import check_version
 from auxo.core.errors import NotFound, ProblemError
+from auxo.core.throttling import first_in_window
 from auxo.delivery.models import Project
 from auxo.identity.models import User
 from auxo.team.models import Allocation
@@ -167,8 +169,8 @@ def receive_webhook(*, webhook_id: str, timestamp: str, signature: str, body: st
         raise WebhookRejected("El mensaje es demasiado antiguo o tiene la hora errada.")
     args = {"webhook_id": webhook_id, "timestamp": timestamp, "signature": signature, "body": body}
     valid = brex.signature_valid(**args, secrets=brex.webhook_secrets())
-    if not valid:
-        # Puede ser una rotación del secreto: se vuelven a pedir los secretos una vez.
+    if not valid and first_in_window("brex-secrets-refresh", settings.AUXO_BREX["SECRETS_REFRESH_COOLDOWN_SECONDS"]):
+        # Puede ser una rotación del secreto: se vuelven a pedir, como máximo una vez por ventana (global).
         valid = brex.signature_valid(**args, secrets=brex.webhook_secrets(refresh=True))
     if not valid:
         log.warning("brex: webhook con firma inválida")

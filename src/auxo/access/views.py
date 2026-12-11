@@ -11,11 +11,9 @@ from auxo.access import services
 from auxo.access.models import RoleAssignment
 from auxo.access.permissions import require
 from auxo.access.roles import Perm, Role, ScopeType
-from auxo.core.errors import ReauthenticationRequired
 from auxo.core.http import client_ip
-from auxo.identity.authentication import request_token, request_user
+from auxo.identity.authentication import request_user
 from auxo.identity.serializers import StrictSerializer
-from auxo.identity.tokens import is_recent_auth
 
 
 class RoleAssignmentOut(serializers.ModelSerializer[RoleAssignment]):
@@ -32,21 +30,17 @@ class RoleGrantIn(StrictSerializer):
     valid_until = serializers.DateTimeField(required=False, allow_null=True, default=None)
 
 
-def _require_recent_auth(request: Request) -> None:
-    if not is_recent_auth(request_token(request).payload):
-        raise ReauthenticationRequired()
-
-
 class UserRoleAssignmentsView(APIView):
     def get_permissions(self):  # type: ignore[no-untyped-def]
-        return [require(Perm.ROLE_ASSIGN if self.request.method == "POST" else Perm.USER_VIEW)()]
+        if self.request.method == "POST":
+            return [require(Perm.ROLE_ASSIGN, recent_auth=True)()]
+        return [require(Perm.USER_VIEW)()]
 
     def get(self, request: Request, user_id: UUID) -> Response:
         rows = RoleAssignment.objects.filter(user_id=user_id, revoked_at__isnull=True).order_by("created_at")
         return Response(RoleAssignmentOut(rows, many=True).data)
 
     def post(self, request: Request, user_id: UUID) -> Response:
-        _require_recent_auth(request)
         data = RoleGrantIn(data=request.data)
         data.is_valid(raise_exception=True)
         assignment = services.grant_role(
@@ -62,9 +56,8 @@ class UserRoleAssignmentsView(APIView):
 
 
 class RoleAssignmentDetailView(APIView):
-    permission_classes = [require(Perm.ROLE_ASSIGN)]
+    permission_classes = [require(Perm.ROLE_ASSIGN, recent_auth=True)]
 
     def delete(self, request: Request, assignment_id: UUID) -> Response:
-        _require_recent_auth(request)
         services.revoke_role(actor=request_user(request), assignment_id=assignment_id, ip=client_ip(request))
         return Response(status=status.HTTP_204_NO_CONTENT)

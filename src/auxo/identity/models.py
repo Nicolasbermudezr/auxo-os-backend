@@ -93,6 +93,10 @@ class LoginAttempt(TimestampedModel):
     state_hash = models.CharField(max_length=64, unique=True)
     nonce = models.CharField(max_length=128)
     code_verifier = models.CharField(max_length=128)
+    # Hash del secreto que solo conoce el navegador que inició el login (vacío: enlace local de desarrollo).
+    binding_hash = models.CharField(max_length=64, blank=True, default="")
+    # Reautenticación: se exige `auth_time` real en el ID token.
+    reauth = models.BooleanField(default=False)
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)
 

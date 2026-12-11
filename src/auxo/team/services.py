@@ -34,7 +34,7 @@ from auxo.audit import services as audit
 from auxo.core import holidays_co
 from auxo.core import private_files as files
 from auxo.core.concurrency import check_version
-from auxo.core.errors import ConflictError, Forbidden, NotFound, ProblemError
+from auxo.core.errors import ConflictError, Forbidden, NotFound, ProblemError, ReauthenticationRequired
 from auxo.delivery.models import Project, Task
 from auxo.events import services as events
 from auxo.identity.models import User
@@ -266,7 +266,7 @@ def _revoke_linked_role(*, actor: User, allocation: Allocation, ip: str | None) 
         return
     assignment = (
         RoleAssignment.objects.select_for_update()
-        .filter(id=allocation.role_assignment_id, revoked_at__isnull=True)
+        .filter(id=str(allocation.role_assignment_id), revoked_at__isnull=True)
         .first()
     )
     if assignment is None:
@@ -456,6 +456,7 @@ def update_allocation(
     notes: str = "",
     bill_rate_override: Decimal | None = None,
     bill_override_currency: str = "",
+    recent_auth: bool = False,
     ip: str | None = None,
 ) -> Allocation:
     _require(grants)
@@ -470,6 +471,12 @@ def update_allocation(
         if allocation is None:
             raise NotFound()
         check_version(allocation.version, expected_version)
+        if allocation.user_id == actor.id:
+            raise Forbidden("Nadie puede modificar su propia asignación.")
+        # Cambiar el fin cambia la vigencia del rol que otorgó la asignación: exige sesión reciente.
+        changes_role_validity = end_date != allocation.end_date and allocation.role_assignment_id is not None
+        if changes_role_validity and not recent_auth:
+            raise ReauthenticationRequired()
         if not costs:
             # Quien no ve costos edita horas, fin y notas: los costos y tarifas propios se conservan.
             hourly_cost_override, override_currency = allocation.hourly_cost_override, allocation.override_currency
@@ -495,9 +502,15 @@ def update_allocation(
             else None,
             "bill_override_currency": allocation.bill_override_currency,
         }
-        if end_date != allocation.end_date and allocation.role_assignment_id is not None:
+        if changes_role_validity:
+            old_valid_until = (
+                RoleAssignment.objects.filter(id=str(allocation.role_assignment_id))
+                .values_list("valid_until", flat=True)
+                .first()
+            )
+            before["role_valid_until"] = old_valid_until.isoformat() if old_valid_until else None
             # El acceso otorgado por la asignación vence con ella.
-            RoleAssignment.objects.filter(id=allocation.role_assignment_id, revoked_at__isnull=True).update(
+            RoleAssignment.objects.filter(id=str(allocation.role_assignment_id), revoked_at__isnull=True).update(
                 valid_until=_end_of_day(end_date) if end_date else None, updated_at=timezone.now()
             )
         allocation.monthly_hours = monthly_hours
@@ -517,6 +530,8 @@ def update_allocation(
             "bill_rate_override": _money(bill_rate_override) if bill_rate_override is not None else None,
             "bill_override_currency": bill_override_currency,
         }
+        if changes_role_validity:
+            after["role_valid_until"] = _end_of_day(end_date).isoformat() if end_date else None
         audit.record(
             "team.allocation.updated",
             actor_id=actor.id,

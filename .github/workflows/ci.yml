@@ -12,14 +12,16 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Pendiente antes de producción: fijar cada action por SHA completo (Dependabot mantiene las versiones).
+# Cada action va fijada por SHA completo (el comentario indica la versión). Dependabot propone las
+# actualizaciones (.github/dependabot.yml). Nunca volver a un tag mutable: en marzo de 2026 se reescribieron
+# los tags 0.0.1-0.34.2 de trivy-action con un ladrón de credenciales (CVE-2026-33634).
 jobs:
   api:
     name: Backend (Django)
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:18-bookworm
+        image: postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
         env:
           POSTGRES_USER: auxo_owner
           POSTGRES_PASSWORD: ci-only
@@ -32,13 +34,13 @@ jobs:
       DB_USER: auxo_owner
       DB_PASSWORD: ci-only
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
-      - run: pip install -r requirements-dev.in
+      - run: pip install --require-hashes -r requirements-dev.txt
       - name: Lint y formato
         run: ruff check src tests && ruff format --check src tests
       - name: Tipos (mypy estricto)
@@ -60,11 +62,11 @@ jobs:
     name: Secretos en el repositorio
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@v2
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -73,13 +75,13 @@ jobs:
     runs-on: ubuntu-24.04
     needs: [api]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - run: docker build -t auxo-api:ci .
       - run: docker build -t auxo-postgres:ci infra/docker/postgres
       - name: Trivy (vulnerabilidades críticas y altas)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
           image-ref: auxo-api:ci

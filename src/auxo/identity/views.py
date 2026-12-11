@@ -14,11 +14,13 @@ from auxo.access.permissions import IsAuthenticatedActive, grants_for, require
 from auxo.access.roles import Perm
 from auxo.audit import services as audit
 from auxo.core.http import client_ip, user_agent
+from auxo.core.throttling import OidcStartThrottle
 from auxo.identity import oidc, password_login, services, tokens
 from auxo.identity.authentication import request_token, request_user
 from auxo.identity.models import User
 from auxo.identity.serializers import (
     OidcCallbackIn,
+    OidcStartIn,
     PasswordLoginIn,
     RefreshIn,
     UserInviteIn,
@@ -41,9 +43,13 @@ def token_pair_out(pair: tokens.TokenPair) -> dict[str, str]:
 class OidcStartView(APIView):
     # Sin sesión de usuario, pero la autenticación de servicio (solo `web`) sigue siendo obligatoria.
     permission_classes = [AllowAny]
+    throttle_classes = [OidcStartThrottle]  # Cada llamada inserta un LoginAttempt: se limita por IP.
 
     def post(self, request: Request) -> Response:
-        return Response({"authorization_url": oidc.start_login()})
+        data = OidcStartIn(data=request.data)
+        data.is_valid(raise_exception=True)
+        started = oidc.start_login(reauth=data.validated_data["reauth"])
+        return Response({"authorization_url": started.authorization_url, "binding": started.binding})
 
 
 class OidcCallbackView(APIView):
@@ -55,6 +61,7 @@ class OidcCallbackView(APIView):
         result = oidc.complete_login(
             code=data.validated_data["code"],
             state=data.validated_data["state"],
+            binding=data.validated_data["binding"],
             user_agent=user_agent(request),
             ip=client_ip(request),
         )
@@ -151,7 +158,8 @@ class UserListCreateView(ListAPIView[User]):
 
 
 class UserStatusView(APIView):
-    permission_classes = [require(Perm.USER_MANAGE)]
+    # Suspender o desactivar cuentas es una acción sensible: exige inicio de sesión reciente.
+    permission_classes = [require(Perm.USER_MANAGE, recent_auth=True)]
 
     def post(self, request: Request, user_id: UUID) -> Response:
         data = UserStatusIn(data=request.data)

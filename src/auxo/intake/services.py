@@ -8,6 +8,7 @@ Reglas:
   · «Estimada» exige al menos una tarea y que todas tengan horas estimadas; guarda el total presentado al cliente.
   · «En ejecución» exige al menos una tarea; «Entregada», que todas estén en «Hecho».
   · Esperar al cliente, rechazar, cancelar y volver a estimar exigen una nota.
+  · «Aprobada» exige nota, evidencia adjunta y que no sea quien estimó (salvo con PRICE_APPROVE).
 - Las tareas se agregan o quitan mientras la petición se analiza o estima, y durante la ejecución (trabajo
   adicional). Con la estimación presentada o aprobada, hay que volver a «En estimación» para cambiarlas.
 - Evidencia: PDF, PNG o JPG subidos (almacenamiento privado, máx. 10 MB) o archivos vinculados de Google Drive
@@ -82,7 +83,7 @@ TRANSITIONS: dict[str, list[Transition]] = {
         Transition(S.CANCELLED, "Cancelar", True),
     ],
     S.ESTIMATED: [
-        Transition(S.APPROVED, "El cliente aprobó"),
+        Transition(S.APPROVED, "El cliente aprobó", True),
         Transition(S.REJECTED, "El cliente rechazó", True),
         Transition(S.ESTIMATING, "Volver a estimar", True),
         Transition(S.CANCELLED, "Cancelar", True),
@@ -399,6 +400,33 @@ def _linked_tasks(req: ClientRequest) -> list[Task]:
     return [link.task for link in RequestTask.objects.filter(request=req).select_related("task")]
 
 
+def _require_approval_evidence(req: ClientRequest, actor: User) -> None:
+    """Registrar la aceptación del cliente exige evidencia y, si quien aprueba también estimó, PRICE_APPROVE."""
+    if not RequestEvidence.objects.filter(request=req).exists():
+        raise IntakeRuleViolation("Para registrar la aprobación del cliente adjunta la evidencia de su aceptación.")
+    estimator_id = (
+        RequestStatusChange.objects.filter(request=req, to_status=S.ESTIMATED)
+        .order_by("-created_at")
+        .values_list("actor_id", flat=True)
+        .first()
+    )
+    can_approve = policy.authorize(
+        policy.active_grants(actor.id), Perm.PRICE_APPROVE, delivery.project_resource(req.project)
+    )
+    if estimator_id == actor.id and not can_approve:
+        raise IntakeRuleViolation("La aprobación del cliente la registra otra persona distinta de quien estimó.")
+
+
+def frozen_estimate_reason(task: Task) -> str | None:
+    """Guarda de delivery: con la estimación presentada o aprobada no cambian tipo ni horas de sus tareas."""
+    frozen = RequestTask.objects.filter(task=task, request__status__in=[S.ESTIMATED, S.APPROVED]).exists()
+    return (
+        "La tarea pertenece a una petición con estimación presentada o aprobada: no se cambian tipo ni horas."
+        if frozen
+        else None
+    )
+
+
 def transition(
     *, actor: User, request_id: UUID, expected_version: int, to: str, note: str = "", ip: str | None = None
 ) -> ClientRequest:
@@ -411,6 +439,8 @@ def transition(
         if rule.note_required and len(note.strip()) < 3:
             raise IntakeRuleViolation("Este cambio de estado necesita una nota (el motivo).")
         tasks = _linked_tasks(req)
+        if to == S.APPROVED:
+            _require_approval_evidence(req, actor)
         if to == S.ESTIMATED:
             if not tasks:
                 raise IntakeRuleViolation("Para cerrar la estimación agrega al menos una tarea.")

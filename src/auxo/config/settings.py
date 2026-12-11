@@ -15,6 +15,8 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 
+from auxo.core.config_checks import require_brex_webhook_secret
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
@@ -25,17 +27,37 @@ def env(name: str, default: str | None = None, *, required: bool = False) -> str
     return value or ""
 
 
+_TRUE = {"1", "true", "yes", "on"}
+_FALSE = {"0", "false", "no", "off"}
+
+
 def env_bool(name: str, default: bool = False) -> bool:
-    return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
+    """Booleano estricto: un valor no reconocido (p. ej. "ture") detiene el arranque en lugar de leerse como False."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in _TRUE:
+        return True
+    if value in _FALSE:
+        return False
+    raise ImproperlyConfigured(f"{name} debe ser uno de {sorted(_TRUE | _FALSE)}; se recibió {raw!r}")
 
 
 def env_list(name: str, default: str = "") -> list[str]:
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
-ENVIRONMENT = env("AUXO_ENV", "production")  # local | test | staging | production
+# Conjunto cerrado: un valor mal escrito ("prod", "Production", "stage") detiene el arranque. Antes se aceptaba
+# cualquier texto y las guardas de staging/producción, escritas como lista negra, quedaban desactivadas.
+ENVIRONMENTS = frozenset({"local", "test", "staging", "production"})
+ENVIRONMENT = env("AUXO_ENV", "production")
+if ENVIRONMENT not in ENVIRONMENTS:
+    raise ImproperlyConfigured(f"AUXO_ENV debe ser uno de {sorted(ENVIRONMENTS)}; se recibió {ENVIRONMENT!r}")
+# Lista blanca: todo lo que no sea desarrollo local o pruebas recibe las protecciones de un despliegue real.
+IS_DEPLOYED = ENVIRONMENT not in {"local", "test"}
 DEBUG = env_bool("DJANGO_DEBUG", False)
-if DEBUG and ENVIRONMENT in {"staging", "production"}:
+if DEBUG and IS_DEPLOYED:
     raise ImproperlyConfigured("DEBUG no puede activarse en staging ni en producción")
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", required=True)
@@ -108,7 +130,7 @@ TEMPLATES: list[dict[str, Any]] = [
 ]
 
 # --- Admin (backoffice): sesión propia, limitada a /admin/, 8 h máximo y cerrada al cerrar el navegador.
-_SECURE_COOKIES = ENVIRONMENT not in {"local", "test"}
+_SECURE_COOKIES = IS_DEPLOYED
 SESSION_COOKIE_NAME = "auxo_admin_session"
 SESSION_COOKIE_PATH = "/admin/"
 SESSION_COOKIE_HTTPONLY = True
@@ -160,7 +182,7 @@ DATABASES: dict[str, dict[str, Any]] = {
     }
 }
 
-if ENVIRONMENT in {"staging", "production"} and DATABASES["default"]["OPTIONS"]["sslmode"] != "verify-full":
+if IS_DEPLOYED and DATABASES["default"]["OPTIONS"]["sslmode"] != "verify-full":
     raise ImproperlyConfigured("En staging y producción la conexión a PostgreSQL exige sslmode=verify-full")
 
 LANGUAGE_CODE = "es"
@@ -188,7 +210,19 @@ REST_FRAMEWORK = {
     "UNAUTHENTICATED_USER": None,
     "DEFAULT_PAGINATION_CLASS": "auxo.core.pagination.DefaultCursorPagination",
     "PAGE_SIZE": 50,
+    # Límites por usuario autenticado (la API solo ve la IP del BFF). Las vistas sin sesión y las del chat en vivo
+    # declaran sus propias clases. Los contadores viven en `CACHES`: en producción debe ser una caché compartida.
+    "DEFAULT_THROTTLE_CLASSES": ["auxo.core.throttling.UserThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "user": "1200/min",
+        "chat_changes": "40/min",
+        "chat_search": "30/min",
+        "oidc_start": "20/min",
+        "brex_webhook": "120/min",
+    },
 }
+# Long-polls del chat simultáneos por usuario: cada uno ocupa una conexión PostgreSQL hasta 25 s.
+AUXO_CHAT_MAX_CONCURRENT_POLLS = 3
 
 SPECTACULAR_SETTINGS = {
     "TITLE": "AUXO OS API",
@@ -199,7 +233,7 @@ SPECTACULAR_SETTINGS = {
 # --- TEMPORAL: login con correo y contraseña (solo local mientras no hay credenciales de Google; ADR-014).
 # Desactivado por defecto. La api se niega a arrancar si se activa fuera de local/test.
 AUXO_PASSWORD_LOGIN = env_bool("AUXO_PASSWORD_LOGIN", False)
-if AUXO_PASSWORD_LOGIN and ENVIRONMENT not in {"local", "test"}:
+if AUXO_PASSWORD_LOGIN and IS_DEPLOYED:
     raise ImproperlyConfigured("AUXO_PASSWORD_LOGIN solo puede activarse en desarrollo local")
 AUXO_PASSWORD_LOCKOUT = {"MAX_FAILURES": 5, "WINDOW_SECONDS": 15 * 60}
 AUTH_PASSWORD_VALIDATORS = [
@@ -327,9 +361,9 @@ CONSTANCE_CONFIG: dict[str, tuple[Any, str, type]] = {
 }
 
 # --- Brex (gastos de proveedores). Credenciales SOLO del backend (.env.brex / gestor de secretos).
-# Sin BREX_API_TOKEN la integración queda apagada (503 «Brex no configurado»). El secreto del webhook es opcional:
-# sin él se pide a Brex con el token (GET /v1/webhooks/secrets). Durante una rotación pueden ir dos, separados por
-# espacio. Ver .env.brex.example.
+# Sin BREX_API_TOKEN la integración queda apagada (503 «Brex no configurado»). El secreto del webhook es obligatorio en
+# staging/producción si Brex está activo; en local sin él se pide a Brex con el token (GET /v1/webhooks/secrets).
+# Durante una rotación pueden ir dos, separados por espacio. Ver .env.brex.example.
 AUXO_BREX: dict[str, Any] = {
     "API_TOKEN": env("BREX_API_TOKEN"),
     "WEBHOOK_SECRETS": [s for s in env("BREX_WEBHOOK_SECRET").replace(",", " ").split() if s],
@@ -337,7 +371,12 @@ AUXO_BREX: dict[str, Any] = {
     "HTTP_TIMEOUT": (5, 30),  # (conexión, lectura) en segundos
     # Antigüedad máxima del `Webhook-Timestamp` (evita reenvíos de un mensaje capturado).
     "WEBHOOK_TOLERANCE_SECONDS": 300,
+    # Mínimo entre dos consultas a Brex de los secretos por firma inválida (evita salidas de red por spam).
+    "SECRETS_REFRESH_COOLDOWN_SECONDS": 60,
 }
+require_brex_webhook_secret(
+    environment=ENVIRONMENT, api_token=AUXO_BREX["API_TOKEN"], webhook_secrets=AUXO_BREX["WEBHOOK_SECRETS"]
+)
 
 # --- Google Drive (Documentación de proyectos). Credenciales SOLO del backend (.env.google / gestor de secretos).
 # Cada persona autoriza su propia cuenta de Google Workspace con el permiso mínimo `drive.file`: AUXO solo ve

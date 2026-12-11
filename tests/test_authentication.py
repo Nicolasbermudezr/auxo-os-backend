@@ -51,6 +51,7 @@ class TestServiceAssertion:
             {"iss": "attacker"},
             {"exp": int(time.time()) - 120},
             {"exp": int(time.time()) + 3600},  # vida excesiva
+            {"exp": int(time.time()) + 300},  # más de 120 s: el web las acuña de ≤60 s
         ],
     )
     def test_invalid_claims_rejected(self, make_user, claims) -> None:  # type: ignore[no-untyped-def]
@@ -150,6 +151,17 @@ class TestRefresh:
         pair = tokens.issue_for_login(make_user(Role.DEVELOPER))
         assert _refresh(anon_client, pair.refresh).status_code == 200
         assert _refresh(anon_client, pair.refresh).status_code == 200  # Otra pestaña, mismo instante.
+
+    def test_only_one_reuse_within_grace_is_tolerated(self, anon_client, make_user) -> None:  # type: ignore[no-untyped-def]
+        user = make_user(Role.DEVELOPER)
+        pair = tokens.issue_for_login(user)
+        assert _refresh(anon_client, pair.refresh).status_code == 200
+        second = _refresh(anon_client, pair.refresh)  # Única reutilización tolerada.
+        assert second.status_code == 200
+        assert _refresh(anon_client, pair.refresh).status_code == 401  # La tercera ya no es una carrera.
+        assert _refresh(anon_client, second.json()["refresh"]).status_code == 401  # Cae toda la familia.
+        assert not OutstandingToken.objects.filter(user=user).exists()
+        assert AuditEvent.objects.filter(action="identity.refresh_reuse_detected", entity_id=str(user.id)).exists()
 
     def test_reuse_after_grace_revokes_everything(self, anon_client, make_user) -> None:  # type: ignore[no-untyped-def]
         user = make_user(Role.DEVELOPER)

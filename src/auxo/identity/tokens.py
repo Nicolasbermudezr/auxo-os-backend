@@ -164,7 +164,12 @@ def rotate(raw: str, *, ip: str | None = None) -> TokenPair:
             )
         elif used is None:
             BlacklistedToken.objects.create(token=outstanding)
-        # else: carrera benigna (prefetch o pestañas en paralelo); se emite otro par de la misma sesión.
+        else:
+            # Carrera benigna (prefetch o pestañas en paralelo): se tolera UNA sola reutilización. Se agota el
+            # margen de este refresh, así que una segunda reutilización se trata como robo y revoca la familia.
+            BlacklistedToken.objects.filter(pk=used.pk).update(
+                blacklisted_at=now - _cfg()["REFRESH_REUSE_GRACE"] - timedelta(seconds=1)
+            )
     if reused:
         raise RefreshRejected("reused")
 

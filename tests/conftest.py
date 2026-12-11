@@ -28,7 +28,7 @@ _SERVICE_PUBLIC_PEM = (
 
 def service_assertion(**overrides: Any) -> str:
     now = int(time.time())
-    claims = {"iss": "auxo-web", "aud": "auxo-api", "iat": now, "exp": now + 300, **overrides}
+    claims = {"iss": "auxo-web", "aud": "auxo-api", "iat": now, "exp": now + 60, **overrides}
     return jwt.encode(claims, _SERVICE_KEY, algorithm="ES256")
 
 
@@ -96,3 +96,11 @@ def client_for() -> Callable[..., APIClient]:
         return client
 
     return _client
+
+
+@pytest.fixture(autouse=True)
+def _clear_cache() -> None:
+    """Los contadores de límites de uso viven en la caché: cada prueba empieza de cero."""
+    from django.core.cache import cache
+
+    cache.clear()
