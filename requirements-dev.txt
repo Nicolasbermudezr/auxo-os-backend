@@ -4,14 +4,12 @@ asgiref==3.13.0 \
     --hash=sha256:034cc8cbf72d00553b4be256703ac545120b4e50af13b49dec99da899aeeecb4 \
     --hash=sha256:f9596a2434512686473d50f96ff6207fbba49ae1a785dfac614df4aeb085674d
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   django
 attrs==26.1.0 \
     --hash=sha256:c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309 \
     --hash=sha256:d03ceb89cb322a8fd706d4fb91940737b6642aa36998fe130a9bc96c985eff32
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   jsonschema
     #   referencing
@@ -23,15 +21,16 @@ boolean-py==5.0 \
     --hash=sha256:60cbc4bad079753721d32649545505362c754e121570ada4658b852a3a318d95 \
     --hash=sha256:ef28a70bd43115208441b53a045d1549e2f0ec6e3d08a9d142cbc41c1938e8d9
     # via license-expression
-cachecontrol==0.15.0 \
+cachecontrol[filecache]==0.15.0 \
     --hash=sha256:10b7ab4387355ad9361d5b89bc0f6758e48099017be173241c4e0f20d9e1dad2 \
     --hash=sha256:52157b539eb64d85c8c793660e86cf05cf95fad7b98c8ef6846e4a0ddffdb193
-    # via pip-audit
+    # via
+    #   cachecontrol
+    #   pip-audit
 certifi==2026.10.23 \
     --hash=sha256:a9895e6e2758b371e0545e321a3a8fd1fcfd9829ada8824a936dfb16aaaf36cd \
     --hash=sha256:e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   requests
 cffi==2.1.1 \
@@ -136,7 +135,6 @@ cffi==2.1.1 \
     --hash=sha256:fb92203a88b3d3053034db775110081c49d28be6551923805e039924093761e4 \
     --hash=sha256:fcd22650c908d7b7da162bbfaab594a1227a15d1643a98c68b122ac642fa2264
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   cryptography
 charset-normalizer==3.5.2 \
@@ -313,7 +311,6 @@ charset-normalizer==3.5.2 \
     --hash=sha256:fd1fbe0f116b6e55da77aca2c6ddcddcfac2186cbf78bdebf40fc156efca389d \
     --hash=sha256:fe9753dfee015c570d73df76f899f18444d41388bffcde097deba51c4fadbb9f
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   requests
 click==8.5.1 \
@@ -381,8 +378,8 @@ cryptography==50.0.2 \
     --hash=sha256:fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb \
     --hash=sha256:fdd28f912fccfec1846a94e2e1e8f9b0012f557f0c46fe4f3eb0d7a87afcf90b
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
+    #   pyjwt
 cyclonedx-python-lib==11.14.0 \
     --hash=sha256:c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6 \
     --hash=sha256:c8b4bf9c27c560e501b2070bb3f2513b653d65351e8516ae88fe3788efda30b9
@@ -395,7 +392,6 @@ django==5.2.19 \
     --hash=sha256:5965d974a5218a2b68a11dd1276434707f23886525c23f0598eccedaf4f4ca00 \
     --hash=sha256:ad03d8abc51dbff95ebf34b27123cf0c26a3b62db7ba0cd520783686362533d1
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   django-stubs
     #   django-stubs-ext
@@ -406,9 +402,7 @@ django==5.2.19 \
 django-constance==4.5.0 \
     --hash=sha256:a467fd202449e508e120dbee5bb6410103bc418140bb1be87eef3c270240407f \
     --hash=sha256:b3ff93c231f86786aa0d6606c72cf1ea26393500defdfe11e3b0f2c172a30b94
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
 django-stubs==5.2.9 \
     --hash=sha256:2317a7130afdaa76f6ff7f623650d7f3bf1b6c86a60f95840e14e6ec6de1a7cd \
     --hash=sha256:c192257120b08785cfe6f2f1c91f1797aceae8e9daa689c336e52c91e8f6a493
@@ -422,23 +416,18 @@ django-stubs-ext==6.1.3 \
 django-unfold==0.110.0 \
     --hash=sha256:5b20e87cf389376398dee19f9e168ad1f8c4cd5e53850b4b7d38bb1e17c14f9a \
     --hash=sha256:cd0bbfd3b96454b6e6eccea98996f9de634e1aa08956807943011b12f2fbcdf2
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
 djangorestframework==3.18.3 \
     --hash=sha256:446a9b352e7eff630421ab3f2328bd2401b109a9470afa4a31189994911ed030 \
     --hash=sha256:8544bb674846731b1e3c9b309236ee1dc412905a0aa725be2ec193ca950a7d12
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   djangorestframework-simplejwt
     #   drf-spectacular
 djangorestframework-simplejwt==5.5.1 \
     --hash=sha256:2c30f3707053d384e9f315d11c2daccfcb548d4faa453111ca19a542b732e469 \
     --hash=sha256:e72c5572f51d7803021288e2057afcbd03f17fe11d484096f40a460abc76e87f
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
 djangorestframework-stubs==3.16.9 \
     --hash=sha256:27b3e245d5f9c22ff6988d9e54388249f98f88608cc2b365b71e9f39dd096958 \
     --hash=sha256:b1abb97490c90c85eabcd09b8ecbadae1b9360f21ad3021abf830227c0129697
@@ -446,9 +435,7 @@ djangorestframework-stubs==3.16.9 \
 drf-spectacular==0.30.0 \
     --hash=sha256:006cf5921ebe20a9bd24f7c846261ebbf78780be5961b0d6e87afaa82afd62ff \
     --hash=sha256:53e79e7ba00e240441b63c32273754a5368e4c2ab44a19f2595277cc1cd559c9
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
 filelock==4.4.2 \
     --hash=sha256:6387bd4d45630542a034e393a66e014c9b65a31c5f384b8bdbe383084d9ff55d \
     --hash=sha256:e7b6e583ddc6ed5c6989122d4d01ce7b3f7a7fbcf1399397cb6a35b0bec849ce
@@ -547,17 +534,14 @@ grimp==3.20 \
     --hash=sha256:fc03b7acba0c9eb273a0b2165046caf20576e26bf022a88dd458b6e1cfcb6a7f \
     --hash=sha256:fc2f1836d001ac0ca7244c282e2e0a8114b31bfd2ef9ffec43cc3c3858543cb4
     # via import-linter
-gunicorn==23.0.0 \
-    --hash=sha256:ec400d38950de4dfd418cff8328b2c8faed0edb0d517d3394e457c317908ca4d \
-    --hash=sha256:f014447a0101dc57e294f6c18ca6b40227a4c90e9bdb586042628030cba004ec
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+gunicorn==27.0.1 \
+    --hash=sha256:378b26b9a38adcf4592f28828233c1716acc55e833ea06bf48719782efaa0d10 \
+    --hash=sha256:b1514965361c8b7e8107a80aa2a92636878df1ccfac6dd204a676426e04d9e3e
+    # via -r requirements.txt
 idna==3.20 \
     --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44 \
     --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   requests
 import-linter==2.17 \
@@ -568,7 +552,6 @@ inflection==0.5.1 \
     --hash=sha256:1a29730d366e996aaacffb2f1f1cb9593dc38e2ddd30c91250c6dde09ea9b417 \
     --hash=sha256:f38b2b640938a4f35ade69ac3d053042959b62a0f1076a5bbaa1b9526605a8a2
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   drf-spectacular
 iniconfig==2.3.1 \
@@ -579,14 +562,12 @@ jsonschema==4.26.0 \
     --hash=sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326 \
     --hash=sha256:d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   drf-spectacular
 jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   jsonschema
 librt==0.17.0 \
@@ -879,9 +860,6 @@ packaging==26.3 \
     --hash=sha256:94edc256424af38762eb31306eed28beb9f0efc50a8837492c9d6fd6004aed79 \
     --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
-    #   gunicorn
     #   pip-audit
     #   pip-requirements-parser
     #   pytest
@@ -889,10 +867,6 @@ pathspec==1.1.1 \
     --hash=sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a \
     --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189
     # via mypy
-pip==26.3.1 \
-    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb \
-    --hash=sha256:ee241985dd691cdaad474d27452e5014a546fb24b174c8b6419f8b77792c6a79
-    # via pip-api
 pip-api==0.0.35 \
     --hash=sha256:14dea05d7b3b68f4c7582213e3ae8932bbba8e1f754bf06b95263d5fa6ab4363 \
     --hash=sha256:66990d0da25378555cbb538db79384bab92d4617c6350dfd7a2126ba2a3a9894
@@ -913,12 +887,10 @@ pluggy==1.7.0 \
     --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
     --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
     # via pytest
-psycopg==3.2.13 \
+psycopg[binary]==3.2.13 \
     --hash=sha256:309adaeda61d44556046ec9a83a93f42bbe5310120b1995f3af49ab6d9f13c1d \
     --hash=sha256:a481374514f2da627157f767a9336705ebefe93ea7a0522a6cbacba165da179a
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
 psycopg-binary==3.2.13 \
     --hash=sha256:00ac1f1832c11ebf7ce3e30cd9cd9ec4d32b7d4aabe02e5cc6dca1b6ecff215d \
     --hash=sha256:028b49eb465f5d263d250cfd4f168fdabb306d0bbd97fd66a8a1fd7b696a953c \
@@ -983,8 +955,8 @@ psycopg-binary==3.2.13 \
     --hash=sha256:fbc7c46da9b0db8126f8ebcdcc966c0a14e87c187af7978b47f6971bfbb9cc2c \
     --hash=sha256:ff7df7bd8ec2c805f3a4896b8ade971139af0f9f8cf45d05014ac71fe54887be
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
+    #   psycopg
 py-serializable==2.2.0 \
     --hash=sha256:2cce775abc5aac12115f9ff572a145c7276d04a770090334bd4e51ed9c782415 \
     --hash=sha256:8e4fa02e8de819c0488ccdb69c2d3109274adcf224c02357fd8729cb12727aab
@@ -993,7 +965,6 @@ pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   cffi
 pygments==2.21.0 \
@@ -1002,11 +973,10 @@ pygments==2.21.0 \
     # via
     #   pytest
     #   rich
-pyjwt==2.15.1 \
+pyjwt[crypto]==2.15.1 \
     --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193 \
     --hash=sha256:4f259e80cdfb6b3fc18a7de51fd1ef9ec79652f25019bae68975ca2468a34df8
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   djangorestframework-simplejwt
 pyparsing==3.3.3 \
@@ -1098,7 +1068,6 @@ pyyaml==6.0.3 \
     --hash=sha256:fa160448684b4e94d80416c0fa4aac48967a969efe22931448d853ada8baf926 \
     --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   bandit
     #   drf-spectacular
@@ -1107,7 +1076,6 @@ referencing==0.37.0 \
     --hash=sha256:381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231 \
     --hash=sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   jsonschema
     #   jsonschema-specifications
@@ -1115,7 +1083,6 @@ requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   cachecontrol
     #   pip-audit
@@ -1261,7 +1228,6 @@ rpds-py==2026.9.1 \
     --hash=sha256:fdcd198979b4ecffcc1beba366a7fbcf4eb41243691a82fe52ceb0b902f09c12 \
     --hash=sha256:fe5ad0664ec772b02c45859041aa17655709cced7a31005817fbbbd988c25567
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   jsonschema
     #   referencing
@@ -1293,7 +1259,6 @@ sqlparse==0.6.1 \
     --hash=sha256:3be5a72d04c873d690d7c6dedd33d6fae2ef82759881ceec02fc2efd0cba564f \
     --hash=sha256:ca722573f848ff2d30e40ea30f53a104b7dea7635ea9285891263eb2c58fb6e7
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   django
 stevedore==5.10.0 \
@@ -1393,14 +1358,12 @@ uritemplate==4.2.0 \
     --hash=sha256:480c2ed180878955863323eea31b0ede668795de182617fef9c6ca09e6ec9d0e \
     --hash=sha256:962201ba1c4edcab02e60f9a0d3821e82dfc5d2d6662a21abd533879bdb8a686
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   drf-spectacular
 urllib3==2.8.0 \
     --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3 \
     --hash=sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63
     # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
     #   -r requirements.txt
     #   requests
     #   responses
@@ -1408,6 +1371,4 @@ urllib3==2.8.0 \
 whitenoise==6.12.0 \
     --hash=sha256:f723ebb76a112e98816ff80fcea0a6c9b8ecde835f8ddda25df7a30a3c2db6ad \
     --hash=sha256:fc5e8c572e33ebf24795b47b6a7da8da3c00cff2349f5b04c02f28d0cc5a3cc2
-    # via
-    #   -c /private/tmp/claude-501/s/227368086980/scratchpad/req-old.txt
-    #   -r requirements.txt
+    # via -r requirements.txt
