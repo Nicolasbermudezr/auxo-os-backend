@@ -1,6 +1,6 @@
 # Imagen auxo-postgres: PostgreSQL 18 oficial + pgaudit + pgBackRest.
 # Imagen base fijada por digest; Dependabot propone las actualizaciones. Se escanea antes de publicarse en ECR.
-FROM postgres:18-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+FROM postgres:19-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends postgresql-18-pgaudit pgbackrest \
